@@ -1,0 +1,292 @@
+# iComfort: Kalabalık Tahminli Akıllı Durak Asistanı
+
+> Salt süre değil, **maksimum konfor**.
+
+Mobiett ve Moovit gibi uygulamalar yalnızca tahmini varış süresini gösterir. iComfort ise geçmiş yolcu verisini hava durumuyla birleştirir, yaklaşan seferlerin **doluluk oranını tahmin eder** ve kullanıcıya **daha boş bir alternatif sefer önerir**.
+
+Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
+
+---
+
+## İçindekiler
+- [Uygulama akışı](#uygulama-akışı)
+- [Mimari](#mimari)
+- [Klasör yapısı](#klasör-yapısı)
+- [Kurulum](#kurulum)
+- [Veritabanı tasarımı](#veritabanı-tasarımı)
+- [Ders isterleri ve karşılıkları](#ders-isterleri-ve-karşılıkları)
+- [Yetkilendirme ve maskeleme](#yetkilendirme-ve-maskeleme)
+- [API uç noktaları](#api-uç-noktaları)
+- [Örnek hesaplar](#örnek-hesaplar)
+
+---
+
+## Uygulama akışı
+
+| Adım | Ne olur? | Veritabanındaki karşılığı |
+|---|---|---|
+| 1. Hat ve durak seçimi | Kullanıcı beklediği durağı ve bineceği hattı seçer. | `durak`, `hat`, `v_hat_guzergah`, `fn_yakin_duraklar` |
+| 2. Kalabalık analizi | Yaklaşan seferler, modele dayalı doluluk oranlarıyla listelenir. | `v_yaklasan_seferler`, `fn_tahmini_doluluk` |
+| 3. Alternatif öneri | Daha rahat yolculuk için bir sonraki boş sefer önerilir. | `fn_alternatif_seferler` |
+
+## Mimari
+
+```
+6  Sunum Katmanı        frontend/       Vue 3 + Leaflet harita
+5  Entegrasyon          backend/        Node.js Express REST/JSON API + JWT
+4  Orkestrasyon         backend/        Sefer, hava durumu ve tahmin akışı
+3  Dışa Açılan Servis   (planlanan)     SOAP sefer servisi, gRPC tahmin servisi
+2  Servis Bileşenleri   (planlanan)     Veri temizleme ve ML modeli
+1  Veri / Operasyonel   db/             PostgreSQL
+```
+
+İş kuralları veritabanında (view, fonksiyon, prosedür) tutulur. API yalnızca kimlik doğrular, parametreleri kontrol eder ve isteği veritabanına iletir.
+
+## Klasör yapısı
+
+```
+db/
+  kurulum.sql            Tüm betikleri sırayla çalıştırır
+  01_sema.sql            Eklentiler, şema, ENUM/DOMAIN tipleri, 14 tablo ve kısıtlar
+  02_performans.sql      Partition, indeksler
+  03_fonksiyonlar.sql    Kullanıcı tanımlı fonksiyonlar
+  04_viewler.sql         View ve materialized view
+  05_prosedurler.sql     Stored procedure'ler
+  06_tetikleyiciler.sql  Denetim (audit) tetikleyicileri
+  07_guvenlik.sql        Roller, yetkiler, RLS, maskeleme
+  08_ornek_veri.sql      Demo verisi
+  09_testler.sql         Her isteri gösteren test betiği
+  09_test_ciktisi.txt    Test betiğinin örnek çıktısı
+backend/
+  src/server.js          REST uç noktaları
+  src/db.js              Bağlantı havuzları, RLS için kullanıcı bağlamı
+  src/auth.js            JWT ara katmanları
+  .env.example           Ortam değişkenleri şablonu
+frontend/
+  index.html             Arayüz ve stiller
+  app.js                 Vue uygulaması (derleme adımı gerektirmez)
+  demo-veri.js           API yokken kullanılan veri anlık görüntüsü
+```
+
+## Kurulum
+
+Gereksinimler: **PostgreSQL 15+** (16 ile test edildi) ve **Node.js 18+**.
+
+```bash
+# 1) Veritabanı
+createdb akilli_durak
+cd db
+psql -d akilli_durak -f kurulum.sql
+
+# 2) Testler (isteğe bağlı): her isteri çalıştırıp sonucunu gösterir
+psql -d akilli_durak -f 09_testler.sql
+
+# 3) API
+cd ../backend
+cp .env.example .env      # şifreleri ve JWT_SECRET değerini düzenleyin
+npm install
+npm start                 # http://localhost:3000
+```
+
+Arayüze `http://localhost:3000` adresinden erişilir. API'ye ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve veritabanından alınmış örnek veriyle çalışır. `frontend/index.html` dosyası doğrudan bir statik sunucuda da açılabilir.
+
+> **Not:** Duraklar gerçek İstanbul konumlarına yakındır. Hatlar, araçlar, yolcu sayımları ve hava durumu ise **sentetik** veridir ve kurulum anına göre son 28 gün için üretilir. İETT ve Open-Meteo entegrasyonu tamamlandığında bu veriler gerçek kaynaklarla değiştirilecektir.
+
+---
+
+## Veritabanı tasarımı
+
+### Varlık ilişki diyagramı
+
+```mermaid
+erDiagram
+    ILCE ||--o{ DURAK : "bulunur"
+    ILCE ||--o{ HAVA_DURUMU : "ölçülür"
+    HAVA_KOSULU ||--o{ HAVA_DURUMU : "tanımlar"
+    HAT ||--o{ HAT_DURAK : "güzergâh"
+    DURAK ||--o{ HAT_DURAK : "yer alır"
+    HAT ||--o{ SEFER : "işletir"
+    ARAC ||--o{ SEFER : "atanır"
+    SEFER ||--o{ YOLCU_SAYIM : "sayılır"
+    DURAK ||--o{ YOLCU_SAYIM : "sayılır"
+    SEFER ||--o{ DOLULUK_TAHMINI : "tahmin edilir"
+    DURAK ||--o{ DOLULUK_TAHMINI : "tahmin edilir"
+    KULLANICI ||--o{ FAVORI : "ekler"
+    DURAK ||--o{ FAVORI : ""
+    HAT |o--o{ FAVORI : ""
+    KULLANICI |o--o{ SORGU_GECMISI : "sorgular"
+    DURAK ||--o{ SORGU_GECMISI : ""
+    SEFER |o--o{ SORGU_GECMISI : "önerilir"
+
+    ILCE { smallint ilce_id PK
+           varchar ilce_adi UK }
+    DURAK { int durak_id PK
+            varchar durak_kodu UK
+            varchar durak_adi
+            smallint ilce_id FK
+            numeric enlem
+            numeric boylam }
+    HAT { int hat_id PK
+          varchar hat_kodu UK
+          varchar hat_adi }
+    HAT_DURAK { int hat_id PK
+                char yon PK
+                smallint sira_no PK
+                int durak_id FK
+                smallint ort_varis_dk }
+    ARAC { int arac_id PK
+           varchar plaka UK
+           arac_tipi arac_tipi
+           smallint oturma_kapasitesi
+           smallint toplam_kapasite }
+    SEFER { bigint sefer_id PK
+            int hat_id FK
+            char yon
+            int arac_id FK
+            timestamptz planlanan_kalkis
+            timestamptz tahmini_bitis
+            sefer_durumu durum }
+    HAVA_KOSULU { smallint wmo_kodu PK
+                  varchar aciklama
+                  hava_kategori kategori }
+    HAVA_DURUMU { bigint olcum_id PK
+                  smallint ilce_id FK
+                  timestamptz olcum_zamani
+                  numeric sicaklik_c
+                  numeric yagis_mm
+                  smallint wmo_kodu FK }
+    YOLCU_SAYIM { bigint sayim_id PK
+                  timestamptz olcum_zamani PK
+                  bigint sefer_id FK
+                  int durak_id FK
+                  smallint binen
+                  smallint inen
+                  smallint aractaki_yolcu }
+    DOLULUK_TAHMINI { bigint tahmin_id PK
+                      bigint sefer_id FK
+                      int durak_id FK
+                      d_oran tahmini_oran
+                      numeric guven_skoru
+                      varchar model_surumu }
+    KULLANICI { int kullanici_id PK
+                d_eposta eposta UK
+                d_telefon telefon
+                text sifre_hash
+                kullanici_rolu rol }
+    FAVORI { int favori_id PK
+             int kullanici_id FK
+             int durak_id FK
+             int hat_id FK }
+    SORGU_GECMISI { bigint sorgu_id PK
+                    int kullanici_id FK
+                    int durak_id FK
+                    int hat_id FK
+                    bigint onerilen_sefer_id FK }
+```
+
+`denetim_log` tablosu tetikleyicilerle doldurulan bağımsız bir denetim kaydıdır ve diyagramda gösterilmemiştir.
+
+### Normalizasyon (3NF)
+- **Türetilmiş veri saklanmaz.** Doluluk oranı `yolcu_sayim` tablosunda tutulmaz; `aractaki_yolcu / arac.toplam_kapasite` formülüyle hesaplanır. Kapasite değişirse tüm geçmiş oranlar tutarlı kalır.
+- **Tekrar eden açıklamalar ayrılır.** Hava durumu açıklamaları (`Hafif yağmur` vb.) her ölçümde tekrarlanmaz; `hava_kosulu` sözlük tablosuna WMO koduyla bağlanır.
+- **Çoktan çoğa ilişki ara tabloyla çözülür.** Bir hat birçok duraktan, bir durak birçok hattan geçer. Bu ilişki sıra numarası ve varış süresiyle birlikte `hat_durak` tablosunda tutulur.
+- **Konum bilgisi tek yerde tutulur.** İlçe adı durakta metin olarak tekrarlanmaz; `ilce` tablosuna yabancı anahtarla bağlanır.
+
+---
+
+## Ders isterleri ve karşılıkları
+
+### Veritabanı tasarımı
+
+| İster | Karşılık | Dosya |
+|---|---|---|
+| En az 6 varlık | 14 tablo | `01_sema.sql` |
+| Normalizasyon içeren ER modeli | 3NF, yukarıdaki diyagram | `01_sema.sql` |
+| Anahtar ve veri bütünlüğü stratejisi | Her tabloda `GENERATED ALWAYS AS IDENTITY` birincil anahtar; doğal anahtarlarda (`durak_kodu`, `plaka`, `hat_kodu`) UNIQUE; ilişkilerde bilinçli seçilmiş `CASCADE` / `RESTRICT` / `SET NULL` kuralları; denetim tetikleyicileri | `01_sema.sql`, `06_tetikleyiciler.sql` |
+| En az 3 türde 5+ kısıt | **7 tür:** PRIMARY KEY, FOREIGN KEY, UNIQUE (ayrıca `NULLS NOT DISTINCT`), CHECK (sütun ve tablo seviyesi), NOT NULL, DOMAIN (`d_eposta`, `d_telefon`, `d_oran`), EXCLUDE (aynı araç çakışan iki seferde olamaz) | `01_sema.sql` |
+| Sorgu performansı stratejileri | Aşağıdaki tabloya bakın | `02_performans.sql`, `04_viewler.sql` |
+
+**Performans stratejileri**
+
+| Strateji | Nerede | Neden |
+|---|---|---|
+| Aylık RANGE partition | `yolcu_sayim` | Zaman serisi büyüdükçe sorgu yalnızca ilgili ayı tarar (partition pruning). |
+| BRIN indeks | `yolcu_sayim.olcum_zamani` | Sıralı eklenen zaman verisi için çok küçük ve hızlı indeks. |
+| Bileşik + kısmi + kapsayan indeks | `sefer (hat_id, yon, planlanan_kalkis) INCLUDE (...) WHERE durum <> 'iptal'` | Yaklaşan sefer sorgusu tabloya hiç gitmeden, index-only scan ile çalışır. |
+| GIN trigram indeks | `durak.durak_adi` | `ILIKE '%köy%'` gibi "içerir" aramaları indeks kullanır. |
+| GiST indeks | EXCLUDE kısıtı | Araç-zaman çakışma kontrolü. |
+| Materialized view | `mv_durak_saatlik_doluluk` | Ağır toplama sorgusu bir kez hesaplanır. Testte 0,4 ms'ye karşı 29 ms ölçüldü. |
+| Sınırlayıcı kutu ön filtresi | `fn_yakin_duraklar` | Haversine hesabı yalnızca yakın adaylar için yapılır. |
+
+Planların kanıtı (`EXPLAIN`) `09_test_ciktisi.txt` dosyasının F bölümündedir.
+
+### View, stored procedure ve fonksiyonlar
+
+| İster | Karşılık |
+|---|---|
+| **En az 2 stored procedure** (5 adet) | `sp_sefer_planla`: belirli aralıkla toplu sefer üretir, araç çakışmasını yakalar. <br> `sp_yolcu_sayim_kaydet`: sayımı doğrular, araç yükünü hesaplar, sefer durumunu ilerletir (satır kilidiyle). <br> `sp_tahminleri_kaydet`: ML servisinden gelen JSON tahminleri toplu olarak upsert eder. <br> `sp_istatistik_yenile`: materialized view'ı eşzamanlı yeniler, eski tahminleri temizler. <br> `sp_partition_olustur`: aylık bölüm oluşturur. |
+| **En az 5 view** (9 adet) | `v_hat_guzergah`, `v_yaklasan_seferler`, `v_durak_yogunluk_ozeti`, `v_hava_doluluk_etkisi`, `v_arac_kullanim_ozeti`, `v_hat_gunluk_performans`, `v_kullanici_maskeli`, `v_benim_favorilerim`, `mv_durak_saatlik_doluluk` (materialized) |
+| **En az 2 kullanıcı tanımlı fonksiyon** (9 adet) | `fn_alternatif_seferler` (tablo döndürür, önerinin kalbi), `fn_tahmini_doluluk` (model tahmini yoksa geçmiş ortalama × hava katsayısı), `fn_yakin_duraklar`, `fn_mesafe_km`, `fn_doluluk_seviyesi`, `fn_maske_eposta`, `fn_maske_telefon`, `fn_maske_ad`, `fn_kullanici_kaydet` / `fn_kullanici_dogrula` |
+
+### Yetkilendirme ve maskeleme
+Ayrıntılar [aşağıdaki bölümdedir](#yetkilendirme-ve-maskeleme).
+
+### Ön yüz tasarımı
+Vue 3 ve Leaflet ile üç ekran:
+- **Yolculuk:** Durak arama, hat seçimi, sarı öneri kartı, doluluk çubuklu sefer panosu, gün içi doluluk grafiği, favoriler ve hat renkleriyle çizilmiş harita.
+- **Analiz:** Hava durumunun dolulukla ilişkisi, hat bazında son 14 günün performansı.
+- **Yönetim:** Yalnızca operatör ve yönetici rolüne açıktır. Maskeli kullanıcı listesini ve rol matrisini gösterir.
+
+Arayüz mobil uyumludur ve açık/koyu temayı destekler.
+
+---
+
+## Yetkilendirme ve maskeleme
+
+**En az yetki ilkesi:** `PUBLIC` rolünün tablo ve fonksiyon üzerindeki tüm varsayılan yetkileri kaldırılmıştır. Her rol yalnızca işi için gereken nesnelere erişebilir.
+
+| Grup rolü | Giriş rolü | Yapabilir | Erişemez |
+|---|---|---|---|
+| `rol_uygulama` | `gateway_app` | Durak, hat ve sefer okuma; kendi favorileri; giriş fonksiyonları | E-posta, telefon, şifre hash'i (kolon seviyesinde engelli) |
+| `rol_operator` | `operator_kullanici` | Hat, durak, araç ve sefer yönetimi; sayım ve sefer planlama prosedürleri | Ham kullanıcı tablosu |
+| `rol_ml_servis` | `ml_servis` | Eğitim verisini okuma; tahmin ve hava verisi yazma | Tüm kullanıcı verisi |
+| `rol_analist` | `analist_kullanici` | Rapor view'ları, maskeli kullanıcı listesi (salt okunur oturum) | Her türlü yazma, ham tablolar |
+| `rol_admin` | `db_admin` | Tüm nesneler, maskesiz görünüm | |
+
+**Kullanılan teknikler**
+- **Kolon seviyesinde yetki:** Uygulama rolü `kullanici` tablosunda yalnızca `kullanici_id`, `ad_soyad`, `rol`, `kayit_tarihi` kolonlarını okuyabilir.
+- **Satır seviyesinde güvenlik (RLS):** `favori`, `sorgu_gecmisi` ve `kullanici` tablolarında her kullanıcı yalnızca kendi satırlarını görür. API her istekte JWT'deki kullanıcıyı `SET LOCAL app.kullanici_id` ile veritabanına bildirir. `v_benim_favorilerim` view'ı, RLS'in view üzerinden de uygulanması için `security_invoker` ile tanımlanmıştır.
+- **Dinamik veri maskeleme:** `v_kullanici_maskeli` view'ında yönetici açık veriyi, diğer roller `ay********@example.com`, `0532*****67`, `A*** D****` biçiminde maskeli veriyi görür.
+- **SECURITY DEFINER fonksiyonlar:** Şifre doğrulama veritabanında bcrypt (pgcrypto) ile yapılır. Uygulama şifre hash'ini hiçbir zaman okumaz.
+- **Denetim kaydı:** Kullanıcı, araç ve sefer değişiklikleri `denetim_log` tablosuna kaydedilir. Şifre hash'i bu kayda yazılmaz.
+- **Oturum sınırları:** Rol bazında `statement_timeout`, bağlantı limiti ve analist için salt okunur işlem modu tanımlıdır.
+
+> **Not:** `07_guvenlik.sql` içindeki şifreler örnek değerlerdir. Gerçek kullanımda mutlaka değiştirin.
+
+---
+
+## API uç noktaları
+
+| Yöntem | Yol | Kimlik | Açıklama |
+|---|---|---|---|
+| GET | `/api/saglik` | | Sağlık kontrolü |
+| POST | `/api/auth/kayit` | | Kayıt |
+| POST | `/api/auth/giris` | | Giriş, JWT döner |
+| GET | `/api/duraklar?q=` | | Durak listesi ve arama |
+| GET | `/api/duraklar/yakin?lat=&lon=&r=` | | Yakın duraklar |
+| GET | `/api/hatlar` | | Hatlar ve güzergâhlar |
+| GET | `/api/duraklar/:id/alternatifler?hat=&pencere=` | İsteğe bağlı | Doluluk tahminli seferler ve öneri |
+| GET | `/api/duraklar/:id/profil?hat=&gun=` | | Saatlik doluluk profili |
+| GET | `/api/duraklar/:id/hava` | | Durağın ilçesindeki güncel hava |
+| GET / POST / DELETE | `/api/favoriler` | Zorunlu | Favoriler (RLS ile izole) |
+| GET | `/api/analiz/hava` | | Hava–doluluk analizi |
+| GET | `/api/analiz/hat-performans?gun=` | | Hat performansı |
+| GET | `/api/yonetim/kullanicilar` | Operatör / yönetici | Maskeli kullanıcı listesi |
+
+## Örnek hesaplar
+
+| Rol | E-posta | Şifre |
+|---|---|---|
+| Yolcu | `ayse.demir@example.com` | `Yolcu1234!` |
+| Operatör | `mehmet.op@durakasistani.com` | `Operator123!` |
+| Yönetici | `admin@durakasistani.com` | `Admin1234!` |
