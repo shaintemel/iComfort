@@ -1,0 +1,259 @@
+SET
+==================================================================
+ A) KISITLAR – hatalı veri reddediliyor mu? (hepsi HATA vermeli)
+==================================================================
+NOTICE:    [OK] CHECK  (koordinat)         -> new row for relation "durak" violates check constraint "ck_durak_boylam"
+NOTICE:    [OK] CHECK  (kapasite)          -> new row for relation "arac" violates check constraint "ck_arac_kapasite"
+NOTICE:    [OK] CHECK  (plaka formatı)     -> new row for relation "arac" violates check constraint "ck_arac_plaka"
+NOTICE:    [OK] UNIQUE (hat kodu)          -> duplicate key value violates unique constraint "uq_hat_kodu"
+NOTICE:    [OK] FOREIGN KEY                -> insert or update on table "hat_durak" violates foreign key constraint "fk_hd_durak"
+NOTICE:    [OK] NOT NULL                   -> null value in column "hat_adi" of relation "hat" violates not-null constraint
+NOTICE:    [OK] DOMAIN (e-posta)           -> value for domain d_eposta violates check constraint "d_eposta_check"
+NOTICE:    [OK] DOMAIN (telefon)           -> value for domain d_telefon violates check constraint "d_telefon_check"
+NOTICE:    [OK] DOMAIN (oran 0-150)        -> value for domain d_oran violates check constraint "d_oran_check"
+NOTICE:    [OK] EXCLUDE (araç çakışma)     -> conflicting key value violates exclusion constraint "ex_sefer_arac_cakisma"
+NOTICE:    [OK] UNIQUE NULLS NOT DISTINCT  -> duplicate key value violates unique constraint "uq_favori"
+NOTICE:    [OK] CHECK  (bcrypt hash)       -> new row for relation "kullanici" violates check constraint "ck_kullanici_hash"
+DO
+
+==================================================================
+ B) FONKSİYONLAR
+==================================================================
+ f1_25 |   f1_72   |      maske_eposta      |  maske_tel  |  maske_ad  | kadikoy_uskudar_km 
+-------+-----------+------------------------+-------------+------------+--------------------
+ Boş   | Kalabalık | ay********@example.com | 0532*****67 | A*** D**** |              4.016
+
+-- fn_yakin_duraklar: Kadıköy rıhtımı çevresi 2 km
+   durak_adi    | mesafe_km |   hatlar    
+----------------+-----------+-------------
+ Kadıköy İskele |     0.126 | 12, 14M
+ Söğütlüçeşme   |     0.996 | 12, 14M, 34
+ Acıbadem       |     1.944 | 12, 34
+
+-- fn_alternatif_seferler: Söğütlüçeşme durağı, kullanıcı 34 hattını bekliyor
+ hat_kodu | yon | varis | bekleme_dk | tahmini_oran | seviye | ayni_hat | konfor_puani | onerilen 
+----------+-----+-------+------------+--------------+--------+----------+--------------+----------
+ 14M      | D   | 14:13 |          6 |        18.76 | Boş    | f        |         71.4 | f
+ 34       | G   | 14:15 |          8 |        11.79 | Boş    | t        |         81.8 | t
+ 12       | D   | 14:18 |         11 |        19.44 | Boş    | f        |         66.8 | f
+ 12       | G   | 14:21 |         14 |        16.67 | Boş    | f        |         67.1 | f
+ 14M      | G   | 14:22 |         15 |        16.00 | Boş    | f        |         67.0 | f
+ 14M      | D   | 14:28 |         21 |        18.76 | Boş    | f        |         59.4 | f
+ 34       | G   | 14:30 |         23 |        11.66 | Boş    | t        |         69.9 | f
+ 12       | D   | 14:33 |         26 |        19.44 | Boş    | f        |         54.8 | f
+ 12       | G   | 14:36 |         29 |        17.41 | Boş    | f        |         54.4 | f
+ 14M      | G   | 14:37 |         30 |        16.19 | Boş    | f        |         54.8 | f
+ 14M      | D   | 14:43 |         36 |        18.76 | Boş    | f        |         47.4 | f
+ 34       | G   | 14:45 |         38 |        11.79 | Boş    | t        |         57.8 | f
+ 12       | D   | 14:48 |         41 |        19.48 | Boş    | f        |         42.7 | f
+ 12       | G   | 14:51 |         44 |        16.67 | Boş    | f        |         43.1 | f
+ 14M      | G   | 14:52 |         45 |        16.00 | Boş    | f        |         43.0 | f
+
+
+==================================================================
+ C) VIEWLER
+==================================================================
+-- V1 v_hat_guzergah (14M gidiş)
+ sira_no |    durak_adi    | ilce_adi | ort_varis_dk 
+---------+-----------------+----------+--------------
+       1 | Kadıköy İskele  | Kadıköy  |            0
+       2 | Söğütlüçeşme    | Kadıköy  |            7
+       3 | Fikirtepe       | Kadıköy  |           14
+       4 | Göztepe         | Kadıköy  |           21
+       5 | Kozyatağı       | Kadıköy  |           28
+       6 | Ataşehir Bulvar | Ataşehir |           35
+
+-- V3 v_yaklasan_seferler (Söğütlüçeşme, ilk 8)
+ hat_kodu | yon |   plaka    | varis | tahmini_oran | seviye 
+----------+-----+------------+-------+--------------+--------
+ 14M      | D   | 34 KA 1004 | 14:13 |        18.76 | Boş
+ 34       | G   | 34 MB 1007 | 14:15 |        11.79 | Boş
+ 12       | D   | 34 KU 1006 | 14:18 |        19.44 | Boş
+ 12       | G   | 34 KU 1007 | 14:21 |        16.67 | Boş
+ 14M      | G   | 34 KA 1007 | 14:22 |        16.00 | Boş
+ 14M      | D   | 34 KA 1006 | 14:28 |        18.76 | Boş
+ 34       | G   | 34 MB 1009 | 14:30 |        11.66 | Boş
+ 12       | D   | 34 KU 1008 | 14:33 |        19.44 | Boş
+
+-- V4 v_durak_yogunluk_ozeti (hafta içi en yoğun 5 durak-saat)
+  durak_adi   | hat_kodu | yon | saat | ort_oran | p90_oran |    seviye     
+--------------+----------+-----+------+----------+----------+---------------
+ Zincirlikuyu | 34       | G   |    8 |    94.60 |   117.42 | Çok Kalabalık
+ Eminönü      | T4       | G   |    8 |    94.13 |   113.87 | Çok Kalabalık
+ Acıbadem     | 12       | G   |    7 |    93.89 |   114.00 | Çok Kalabalık
+ Fikirtepe    | 14M      | G   |    8 |    93.43 |   115.00 | Çok Kalabalık
+ Mecidiyeköy  | 34       | G   |    7 |    91.85 |   109.68 | Çok Kalabalık
+
+-- V5 v_hava_doluluk_etkisi
+ kategori | olcum_sayisi | ort_doluluk | genel_ortalamaya_orani 
+----------+--------------+-------------+------------------------
+ sisli    |         1772 |       41.86 |                  1.614
+ firtina  |         1307 |       39.28 |                  1.515
+ yagmurlu |        27529 |       28.44 |                  1.097
+ bulutlu  |        56687 |       25.20 |                  0.972
+ acik     |        11002 |       19.25 |                  0.742
+
+-- V6 v_arac_kullanim_ozeti (ilk 5)
+   plaka    | arac_tipi | sefer_sayisi | ort_doluluk | en_yuksek_yolcu 
+------------+-----------+--------------+-------------+-----------------
+ 34 MB 1006 | metrobus  |          420 |       27.65 |             225
+ 34 MB 1010 | metrobus  |          420 |       27.58 |             201
+ 34 MB 1008 | metrobus  |          420 |       27.57 |             222
+ 34 KA 1008 | solo      |          420 |       26.83 |             116
+ 34 KA 1010 | solo      |          420 |       26.78 |             109
+
+-- V7 v_hat_gunluk_performans (son 3 gün)
+ hat_kodu |    gun     | sefer_sayisi | toplam_binen | ort_doluluk | asiri_kalabalik_olcum 
+----------+------------+--------------+--------------+-------------+-----------------------
+ 12       | 2026-11-30 |           66 |         3124 |       27.68 |                     9
+ 14M      | 2026-11-30 |           66 |         3467 |       28.76 |                    13
+ 34       | 2026-11-30 |           66 |         6466 |       29.88 |                    16
+ T4       | 2026-11-30 |           66 |         4555 |       28.25 |                    12
+ 12       | 2026-11-29 |          144 |         5474 |       20.00 |                     0
+ 14M      | 2026-11-29 |          144 |         6063 |       20.47 |                     1
+ 34       | 2026-11-29 |          144 |        11080 |       21.19 |                     0
+ T4       | 2026-11-29 |          144 |         7525 |       19.82 |                     0
+ 12       | 2026-11-28 |          144 |         4844 |       17.16 |                     0
+ 14M      | 2026-11-28 |          144 |         5428 |       17.67 |                     0
+ 34       | 2026-11-28 |          144 |         9813 |       18.19 |                     0
+ T4       | 2026-11-28 |          144 |         6684 |       17.19 |                     0
+
+
+==================================================================
+ D) STORED PROCEDURE
+==================================================================
+BEGIN
+-- P1 sp_sefer_planla: yarın 07:00-09:00 arası ek sefer (yeni araçla)
+INSERT 0 1
+NOTICE:  Oluşturulan sefer: 5
+NOTICE:    [OK] Gerçekçi olmayan aralık reddedildi: Tek araçla 10 dk aralık mümkün değil; sefer süresi 29 dk
+DO
+-- P2 sp_yolcu_sayim_kaydet: planlanmış bir seferin ilk iki durağı
+NOTICE:  Sefer 9659 yükü: 55, durum: yolda
+NOTICE:    [OK] Mükerrer sayım reddedildi: Bu sefer için durak 4 sayımı zaten girilmiş
+NOTICE:    [OK] Güzergâh dışı durak reddedildi: Durak 18 bu seferin güzergâhında değil
+DO
+-- P3 sp_tahminleri_kaydet: ML servisinden JSON (1 geçerli, 1 güzergâh dışı)
+NOTICE:  İşlenen tahmin: 1 (geçersiz satır elendi)
+DO
+-- P4 sp_istatistik_yenile
+NOTICE:  İstatistikler yenilendi, 0 eski tahmin silindi
+CALL
+ROLLBACK
+
+==================================================================
+ E) YETKİLENDİRME, RLS ve MASKELEME
+==================================================================
+-- Admin maskesiz görür:
+SET
+ kullanici_id |     ad_soyad      |           eposta            |   telefon   |   rol    
+--------------+-------------------+-----------------------------+-------------+----------
+            1 | Sistem Yöneticisi | admin@durakasistani.com     | 05001112233 | admin
+            2 | Mehmet Operatör   | mehmet.op@durakasistani.com | 05334445566 | operator
+            3 | Ayşe Demir        | ayse.demir@example.com      | 05321234567 | yolcu
+
+RESET
+-- Analist aynı view'de MASKELİ görür:
+SET
+ kullanici_id |     ad_soyad      |           eposta            |   telefon   |   rol    
+--------------+-------------------+-----------------------------+-------------+----------
+            1 | S***** Y********* | ad***@durakasistani.com     | 0500*****33 | admin
+            2 | M***** O*******   | me*******@durakasistani.com | 0533*****66 | operator
+            3 | A*** D****        | ay********@example.com      | 0532*****67 | yolcu
+
+NOTICE:    [OK] Analist ham kullanici tablosunu okuyamaz: permission denied for table kullanici
+DO
+NOTICE:    [OK] Analist yazamaz: permission denied for table hat
+DO
+RESET
+-- Uygulama rolü: kolon seviyesi yetki (sifre_hash / eposta okunamaz)
+SET
+NOTICE:    [OK] sifre_hash okunamaz: permission denied for table kullanici
+DO
+-- Uygulama rolü: giriş SECURITY DEFINER fonksiyonla
+ kullanici_id |  ad_soyad  |  rol  
+--------------+------------+-------
+            3 | Ayşe Demir | yolcu
+
+ yanlis_sifre_sonucu 
+---------------------
+                   0
+
+-- RLS: oturum kullanıcısı belirtilmeden favori görünmez
+ favori_sayisi_oturumsuz 
+-------------------------
+                       0
+
+BEGIN
+SET
+-- RLS: kullanıcı 3 (Ayşe) sadece kendi favorilerini görür
+ kullanici_id |  durak_adi   | hat_kodu |  etiket   
+--------------+--------------+----------+-----------
+            3 | Söğütlüçeşme | 34       | İşe gidiş
+            3 | Bakırköy     |          | Ev
+
+ kullanici_id |  ad_soyad  |  rol  
+--------------+------------+-------
+            3 | Ayşe Demir | yolcu
+
+NOTICE:    [OK] Başkası adına favori eklenemez: new row violates row-level security policy for table "favori"
+DO
+ROLLBACK
+RESET
+-- ML servisi: tahmin yazabilir, kullanıcı verisine erişemez
+SET
+NOTICE:    [OK] ML servisi kullanıcı verisine erişemez
+DO
+RESET
+-- Denetim log'u (şifre hash'i yok):
+ tablo_adi | islem  | kayit_id | hash_loglandi_mi | db_kullanici 
+-----------+--------+----------+------------------+--------------
+ kullanici | INSERT | 1        | f                | postgres
+ kullanici | INSERT | 2        | f                | postgres
+ kullanici | INSERT | 3        | f                | postgres
+
+
+==================================================================
+ F) PERFORMANS – sorgu planları
+==================================================================
+-- Partition pruning: sadece ilgili ayın bölümü taranır
+                                                                         QUERY PLAN                                                                          
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate
+   ->  Append
+         Subplans Removed: 5
+         ->  Index Only Scan using yolcu_sayim_202611_pkey on yolcu_sayim_202611 yolcu_sayim_1
+               Index Cond: ((olcum_zamani >= date_trunc('month'::text, now())) AND (olcum_zamani < (date_trunc('month'::text, now()) + '3 days'::interval)))
+
+-- GIN trigram: durak adında içerir araması
+SET
+                        QUERY PLAN                         
+-----------------------------------------------------------
+ Bitmap Heap Scan on durak
+   Recheck Cond: ((durak_adi)::text ~~* '%köy%'::text)
+   ->  Bitmap Index Scan on ix_durak_ad_trgm
+         Index Cond: ((durak_adi)::text ~~* '%köy%'::text)
+
+RESET
+-- Kısmi + kapsayan indeks: hattın yaklaşan seferleri
+                                                                  QUERY PLAN                                                                   
+-----------------------------------------------------------------------------------------------------------------------------------------------
+ Index Only Scan using ix_sefer_hat_kalkis on sefer (actual rows=8 loops=1)
+   Index Cond: ((hat_id = 1) AND (yon = 'G'::bpchar) AND (planlanan_kalkis >= now()) AND (planlanan_kalkis <= (now() + '02:00:00'::interval)))
+   Heap Fetches: 0
+ Planning Time: 0.068 ms
+ Execution Time: 0.020 ms
+
+-- Materialized view vs. ham toplama karşılaştırması
+Timing is on.
+ count 
+-------
+    96
+
+Time: 0.757 ms
+ count 
+-------
+    48
+
+Time: 31.211 ms
+Timing is off.

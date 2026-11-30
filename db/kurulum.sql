@@ -1,0 +1,21 @@
+-- Tüm veritabanını sırayla kurar.
+-- Kullanım:  createdb akilli_durak
+--            psql -d akilli_durak -f kurulum.sql
+\set ON_ERROR_STOP on
+\echo '>> 01 Şema ve tablolar'
+\i 01_sema.sql
+\echo '>> 02 Performans (partition + indeks)'
+\i 02_performans.sql
+\echo '>> 03 Fonksiyonlar'
+\i 03_fonksiyonlar.sql
+\echo '>> 04 View ve materialized view'
+\i 04_viewler.sql
+\echo '>> 05 Stored procedure'
+\i 05_prosedurler.sql
+\echo '>> 06 Tetikleyiciler'
+\i 06_tetikleyiciler.sql
+\echo '>> 07 Güvenlik (rol, yetki, RLS, maskeleme)'
+\i 07_guvenlik.sql
+\echo '>> 08 Örnek veri'
+\i 08_ornek_veri.sql
+\echo '>> Kurulum tamamlandı. Testler için: psql -d akilli_durak -f 09_testler.sql'
