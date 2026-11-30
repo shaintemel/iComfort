@@ -1,5 +1,5 @@
 -- =====================================================================
---  KALABALIK TAHMİNLİ AKILLI DURAK ASİSTANI  —  VERİTABANI KATMANI
+--  iComfort — VERİTABANI KATMANI (kalabalık tahminli akıllı durak asistanı)
 --  01_sema.sql : Eklentiler, şema, tipler, domainler ve tablolar
 --  RDBMS       : PostgreSQL 15+ (PostgreSQL 16 üzerinde test edildi)
 -- =====================================================================

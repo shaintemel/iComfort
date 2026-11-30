@@ -1,6 +1,6 @@
 -- =====================================================================
 --  09_testler.sql : Her isteri çalışır halde gösteren test/demo betiği
---  psql -d akilli_durak -f 09_testler.sql
+--  psql -d icomfort -f 09_testler.sql
 -- =====================================================================
 SET search_path = durak, public;
 \pset footer off

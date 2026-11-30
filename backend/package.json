@@ -1,7 +1,7 @@
 {
-  "name": "akilli-durak-gateway",
+  "name": "icomfort-gateway",
   "version": "1.0.0",
-  "description": "Kalabalık Tahminli Akıllı Durak Asistanı - REST/JSON API Gateway (JWT)",
+  "description": "iComfort - Kalabalık tahminli akıllı durak asistanı REST/JSON API Gateway (JWT)",
   "main": "src/server.js",
   "type": "commonjs",
   "scripts": {

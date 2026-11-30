@@ -1,5 +1,5 @@
 // =====================================================================
-//  Akıllı Durak Asistanı — Entegrasyon katmanı (REST/JSON Gateway)
+//  iComfort — Entegrasyon katmanı (REST/JSON Gateway)
 //  Tüm iş kuralları veritabanındaki view / fonksiyon / prosedürlerdedir;
 //  gateway yalnızca kimlik doğrular, parametreleri doğrular ve aktarır.
 // =====================================================================
@@ -194,4 +194,4 @@ app.use((err, _req, res, _next) => {
 });
 
 const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, () => console.log(`Durak Asistanı gateway http://localhost:${PORT}`));
+app.listen(PORT, () => console.log(`iComfort gateway http://localhost:${PORT}`));

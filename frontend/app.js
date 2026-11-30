@@ -1,5 +1,5 @@
 // =====================================================================
-//  Akıllı Durak Asistanı — Sunum katmanı (Vue 3 + Leaflet)
+//  iComfort — Sunum katmanı (Vue 3 + Leaflet)
 //  Şablonlar render fonksiyonu (h) ile yazıldı: derleme adımı ve
 //  eval gerektirmez, sıkı CSP altında da çalışır.
 //  /api erişilebilirse CANLI, değilse DEMO modunda (veritabanından alınmış
@@ -36,8 +36,8 @@ const demoApi = (() => {
   const hash = (s) => { let x = 2166136261; for (const c of s) x = Math.imul(x ^ c.charCodeAt(0), 16777619); return (x >>> 0) / 4294967295; };
 
   const hesaplar = {
-    'admin@durakasistani.com': { sifre: 'Admin1234!', kullanici_id: 1, ad_soyad: 'Sistem Yöneticisi', rol: 'admin' },
-    'mehmet.op@durakasistani.com': { sifre: 'Operator123!', kullanici_id: 2, ad_soyad: 'Mehmet Operatör', rol: 'operator' },
+    'admin@icomfort.app': { sifre: 'Admin1234!', kullanici_id: 1, ad_soyad: 'Sistem Yöneticisi', rol: 'admin' },
+    'mehmet.op@icomfort.app': { sifre: 'Operator123!', kullanici_id: 2, ad_soyad: 'Mehmet Operatör', rol: 'operator' },
     'ayse.demir@example.com': { sifre: 'Yolcu1234!', kullanici_id: 3, ad_soyad: 'Ayşe Demir', rol: 'yolcu' },
     'can.yildiz@example.com': { sifre: 'Yolcu1234!', kullanici_id: 4, ad_soyad: 'Can Yıldız', rol: 'yolcu' },
     'elif.kaya@example.com': { sifre: 'Yolcu1234!', kullanici_id: 5, ad_soyad: 'Elif Kaya', rol: 'yolcu' },
@@ -471,8 +471,8 @@ const Uygulama = {
           h('button', { class: 'btn', type: 'submit' }, 'Giriş'),
           h('div', { class: 'hint' }, ['Örnek hesaplar: ',
             h('button', { type: 'button', onClick: () => doldur('ayse.demir@example.com', 'Yolcu1234!') }, 'yolcu'), ' · ',
-            h('button', { type: 'button', onClick: () => doldur('mehmet.op@durakasistani.com', 'Operator123!') }, 'operatör'), ' · ',
-            h('button', { type: 'button', onClick: () => doldur('admin@durakasistani.com', 'Admin1234!') }, 'yönetici')]),
+            h('button', { type: 'button', onClick: () => doldur('mehmet.op@icomfort.app', 'Operator123!') }, 'operatör'), ' · ',
+            h('button', { type: 'button', onClick: () => doldur('admin@icomfort.app', 'Admin1234!') }, 'yönetici')]),
           h('button', { class: 'btn ghost', type: 'button', onClick: () => (s.giris.acik = false) }, 'Vazgeç'),
         ]));
     }
@@ -481,8 +481,8 @@ const Uygulama = {
       h('header', { class: 'top' }, [
         h('div', { class: 'brand' }, [
           h('svg', { width: 34, height: 34, viewBox: '0 0 34 34', 'aria-hidden': 'true', innerHTML:
-            '<rect x="15" y="14" width="4" height="20" fill="currentColor" opacity=".55"/><circle cx="17" cy="12" r="11" fill="#ffd200"/><path d="M11 7h7.5a5 5 0 0 1 0 10H11z" fill="none" stroke="#121417" stroke-width="2.6"/>' }),
-          h('div', ['Akıllı Durak Asistanı', h('small', 'Kalabalık tahminli yolculuk')]),
+            '<rect x="15" y="14" width="4" height="20" fill="currentColor" opacity=".55"/><circle cx="17" cy="12" r="11" fill="#ffd200"/><circle cx="17" cy="6.6" r="2" fill="#121417"/><rect x="15.4" y="9.8" width="3.2" height="8.4" rx="1" fill="#121417"/>' }),
+          h('div', ['iComfort', h('small', 'Kalabalık tahminli yolculuk')]),
         ]),
         h('span', { class: ['mode', s.mod === 'canli' && 'live'], title: s.mod === 'demo' ? 'API bulunamadı; veritabanından alınmış örnek veriyle çalışıyor' : '' },
           s.mod === 'canli' ? 'Canlı veri' : s.mod === 'demo' ? 'Demo verisi' : 'Bağlanıyor…'),

@@ -74,12 +74,12 @@ Gereksinimler: **PostgreSQL 15+** (16 ile test edildi) ve **Node.js 18+**.
 
 ```bash
 # 1) Veritabanı
-createdb akilli_durak
+createdb icomfort
 cd db
-psql -d akilli_durak -f kurulum.sql
+psql -d icomfort -f kurulum.sql
 
 # 2) Testler (isteğe bağlı): her isteri çalıştırıp sonucunu gösterir
-psql -d akilli_durak -f 09_testler.sql
+psql -d icomfort -f 09_testler.sql
 
 # 3) API
 cd ../backend
@@ -288,5 +288,5 @@ Arayüz mobil uyumludur ve açık/koyu temayı destekler.
 | Rol | E-posta | Şifre |
 |---|---|---|
 | Yolcu | `ayse.demir@example.com` | `Yolcu1234!` |
-| Operatör | `mehmet.op@durakasistani.com` | `Operator123!` |
-| Yönetici | `admin@durakasistani.com` | `Admin1234!` |
+| Operatör | `mehmet.op@icomfort.app` | `Operator123!` |
+| Yönetici | `admin@icomfort.app` | `Admin1234!` |

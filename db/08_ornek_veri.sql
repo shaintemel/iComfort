@@ -231,14 +231,14 @@ END $$;
 -- ---------------------------------------------------------------------
 -- Kullanıcılar (şifreler pgcrypto bcrypt ile hash'lenir)
 -- ---------------------------------------------------------------------
-SELECT fn_kullanici_kaydet('Sistem Yöneticisi', 'admin@durakasistani.com', 'Admin1234!', '05001112233');
-SELECT fn_kullanici_kaydet('Mehmet Operatör',   'mehmet.op@durakasistani.com', 'Operator123!', '05334445566');
+SELECT fn_kullanici_kaydet('Sistem Yöneticisi', 'admin@icomfort.app', 'Admin1234!', '05001112233');
+SELECT fn_kullanici_kaydet('Mehmet Operatör',   'mehmet.op@icomfort.app', 'Operator123!', '05334445566');
 SELECT fn_kullanici_kaydet('Ayşe Demir',        'ayse.demir@example.com',  'Yolcu1234!', '05321234567');
 SELECT fn_kullanici_kaydet('Can Yıldız',        'can.yildiz@example.com',  'Yolcu1234!', '05447654321');
 SELECT fn_kullanici_kaydet('Elif Kaya',         'elif.kaya@example.com',   'Yolcu1234!', NULL);
 
-UPDATE kullanici SET rol = 'admin'    WHERE eposta = 'admin@durakasistani.com';
-UPDATE kullanici SET rol = 'operator' WHERE eposta = 'mehmet.op@durakasistani.com';
+UPDATE kullanici SET rol = 'admin'    WHERE eposta = 'admin@icomfort.app';
+UPDATE kullanici SET rol = 'operator' WHERE eposta = 'mehmet.op@icomfort.app';
 
 -- Favoriler
 INSERT INTO favori (kullanici_id, durak_id, hat_id, etiket)

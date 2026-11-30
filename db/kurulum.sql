@@ -1,6 +1,6 @@
 -- Tüm veritabanını sırayla kurar.
--- Kullanım:  createdb akilli_durak
---            psql -d akilli_durak -f kurulum.sql
+-- Kullanım:  createdb icomfort
+--            psql -d icomfort -f kurulum.sql
 \set ON_ERROR_STOP on
 \echo '>> 01 Şema ve tablolar'
 \i 01_sema.sql
@@ -18,4 +18,4 @@
 \i 07_guvenlik.sql
 \echo '>> 08 Örnek veri'
 \i 08_ornek_veri.sql
-\echo '>> Kurulum tamamlandı. Testler için: psql -d akilli_durak -f 09_testler.sql'
+\echo '>> Kurulum tamamlandı. Testler için: psql -d icomfort -f 09_testler.sql'
