@@ -66,6 +66,9 @@ frontend/
   index.html             Arayüz ve stiller
   app.js                 Vue uygulaması (derleme adımı gerektirmez)
   demo-veri.js           API yokken kullanılan veri anlık görüntüsü
+veri/                    Gerçek veri katmanı: İETT + İBB Açık Veri + Open-Meteo (ayrıntı: veri/README.md)
+  db/                    'icomfort' şeması ve model/servis için view'lar
+  scripts/               Veri indirme, veritabanına yükleme ve canlı veri toplayıcı
 ```
 
 ## Kurulum
