@@ -23,16 +23,16 @@ Hepsi **anahtarsız** çalışıyor (30.11.2026'da test edildi). İETT servisler
 
 | Dosya | Kaynak | Kapsam | Nasıl alındı |
 |---|---|---|---|
-| `ham/saatlik_yolcu/hourly_iett_secili_hatlar_YYYYMM.csv` | İBB *Saatlik Toplu Ulaşım Veri Seti* (BELBİM) | 2023-01 → 2024-10 (2024-08/09/10 kısmi ay; 2024-11 sonrası portalda boş) | tarih, saat, hat, aktarma tipi, kart tipine göre toplanmış biniş (`number_of_passage`) ve yolcu |
-| `ham/iett_gunluk_yolculuk_top50.csv` | `ibb360.asmx` → `GetIettYolculukHat_json` | 2024-01 → dün, **günlük**; sadece günün en yoğun 50 hattı (34, 34A, 500T var; 14M/15F yok) | 2024 sonrası boşluğu kapatmak / kalibrasyon için |
-| `ham/sefer_arsiv/sefer_YYYYMMDD.csv` | `ibb360.asmx` → `GetIettArsivGorev_json` (Tarih=`YYYYMMDD`) | günlük, tüm seferler; planlanan / düzenlenen / gerçek başlangıç-bitiş, durum (T,I,YK,B) | gecikme ve sefer aralığı özellikleri |
+| `ham/saatlik_yolcu/hourly_iett_secili_hatlar_YYYYMM.csv` | İBB *Saatlik Toplu Ulaşım Veri Seti* (BELBİM) | 2023-01 → 2024-10, **211 tam gün** (2023-01/02/03 ve 2024-08 tam ay, diğer aylar 5–10 gün; 2023-05 alınamadı; 2024-11 sonrası portalda boş) | tarih, saat, hat, aktarma tipi, kart tipine göre toplanmış biniş (`number_of_passage`) ve yolcu |
+| `ham/iett_gunluk_yolculuk_top50_YYYY.csv` | `ibb360.asmx` → `GetIettYolculukHat_json` | 2024-01 → dün, **günlük**; sadece günün en yoğun 50 hattı (34, 34A, 500T var; 14M/15F yok) | 2024 sonrası boşluğu kapatmak / kalibrasyon için |
+| `ham/sefer_arsiv_secili_hatlar_YYYYMM.csv` | `ibb360.asmx` → `GetIettArsivGorev_json` (Tarih=`YYYYMMDD`) | 2026-09-01 → 2026-11-29, tüm seferler; planlanan / düzenlenen / gerçek başlangıç-bitiş, durum (T,I,YK,B) | gecikme ve sefer aralığı özellikleri |
 | `ham/hava_saatlik_istanbul_2023-01-01_2026-11-30.csv` | Open-Meteo archive + forecast | 4 nokta, saatlik | sıcaklık, hissedilen, yağış, rüzgâr, bulut, hava kodu |
 | `ham/gtfs/gtfs_*.csv` | İBB *IETT GTFS Data* | routes/trips/stop_times seçili hatlara süzülmüş; stops/calendar/agency tam | `stop_times.csv` portalda 1.048.576 satırda **kesik**; tam hâli `stop_times.zip`'ten alındı |
 | `ham/iett_referans_hatlar_2026-11-30.json` | `DurakDetay_GYY`, `GetPlanlananSeferSaati_json`, `GetHat_json`, `GetHatOtoKonum_json` | 13 hat | sıralı durak listesi + koordinat, planlı kalkış saatleri, o anki araç konumu örneği |
 
 Yeniden üretmek / güncellemek için:
 ```
-python scripts/saatlik_yolcu_suz.py                         # saatlik yolcu (ayda ~1,5 GB akış, ~5–10 dk/ay)
+python scripts/saatlik_yolcu_suz.py                         # saatlik yolcu (ayda ~1,5 GB akış; eksik ayları tekrar dener)
 python scripts/arsiv_indir.py yolculuk --bas 2024-01-01 --bit 2026-11-29
 python scripts/arsiv_indir.py sefer    --bas 2026-09-01 --bit 2026-11-29
 python scripts/gtfs_karakter_duzelt.py ham/gtfs/*.csv       # bozuk Türkçe karakter düzeltme
@@ -79,12 +79,29 @@ Canlı veriyi doğrudan veritabanına yazmak: `python canli_veri_toplayici.py --
 - Planlı sefer sayısı güncel tarifeden alınır (2024 geçmişi için yaklaşık). Resmî tatiller şimdilik gün tipine yansıtılmadı.
 - Gün tipi: I = iş günü, C = Cumartesi, P = Pazar.
 
-## 4. Bilinen sorunlar
-- `hourly_transportation_202410.csv` kısmi: 18 günden sadece 5'i (2, 4, 16, 17, 18 Ekim) 24 saat dolu. Eğitim için `saatlik_yolcu_suz.py` ile 2024-01…07 ayları mutlaka çekilmeli.
+## 4. Uygulamaya aktarım (`durak` şeması)
+
+`scripts/uygulamaya_aktar.py`, uygulamanın veritabanını (`db/01-07`) kurar ve demo verisi (`db/08_ornek_veri.sql`) yerine bu katmandaki gerçek veriyle doldurur. Ayrıntılı kullanım ana README'de (*Gerçek veri modu*).
+
+| Uygulama tablosu | Kaynak | Not |
+|---|---|---|
+| `ilce`, `durak` | İETT `DurakDetay_GYY` | 367 durak, İETT durak kodu ile; ilçe adları düzeltildi |
+| `hat`, `hat_durak` | `icomfort.hat`, `icomfort.hat_durak` | planlı seferi olan 11 hat; `ort_varis_dk` = sefer arşivindeki medyan sefer süresi × duraklar arası mesafe payı |
+| `arac` | İETT sefer arşivi kapı no | plaka alanı kapı no'dan türetilir (`M3085` → `34 M 3085`), gerçek plaka değildir; metrobüs 150, otobüs 100 kişi (varsayım) |
+| `sefer` | İETT sefer arşivi (geçmiş) + planlı tarife (arşivden sonraki günler) | varsayılan pencere: son 7 gün + 2 gün ileri; araç çakışmaları (EXCLUDE) düzeltilir |
+| `hava_durumu`, `hava_kosulu` | Open-Meteo (pencere boyunca, ileri günler tahmin) | her ilçe en yakın hava noktasına bağlanır; erişim yoksa `icomfort.hava_saatlik` + `canli_hava` |
+| `yolcu_sayim` | **tahmini** | son 7 günün tamamlanan seferleri; sefer başı biniş = 2023–24 saatlik biniş / planlı sefer (grup × gün tipi × saat), araç yükü = biniş / devir katsayısı, güzergâh ortası ~%22 daha dolu, ±%10 dağılım |
+| `kullanici`, `favori` | demo hesaplar (08 ile aynı) | |
+
+Uygulamanın doluluk tahmini (`mv_durak_saatlik_doluluk` → `fn_tahmini_doluluk`) bu tahmini sayımlardan hesaplanır; ML servisi `doluluk_tahmini` tablosuna yazınca onun tahmini öncelik alır. Hava etkisine yapay bir katsayı eklenmez; gerçek hava etkisini model öğrenmelidir. `db/09_testler.sql` demo verideki durak/hat kodlarına bağlı olduğu için gerçek veri modunda çalıştırılmaz.
+
+## 5. Bilinen sorunlar
+- İBB sunucusu indirmeyi ~100 sn sonra kesiyor ve Range desteklemiyor. `saatlik_yolcu_suz.py` veriyi gzip ile ister ve kopmada o ana kadar tamamlanan günleri saklar; akşam saatlerinde daha çok ay tam iniyor. Tekrar çalıştırmak yalnızca eksik ayları dener.
+- 2024-08/09/10'da bazı günlerde kaynak yalnızca birkaç saat içeriyor (kaynaktaki eksiklik).
+- İETT sefer arşivinde bilinmeyen zamanlar `2001-01-01 00:00` yer tutucusuyla gelir; `db_kur.py` bunları NULL yükler.
 - GTFS `stops.csv` koordinatları kaynakta Excel tarafından bozulmuş (`410.191.700.005.564`). `ham/gtfs/gtfs_stops.csv` içinde düzeltildi (ilk 2 rakamdan sonra ondalık; İETT DurakDetay koordinatlarıyla 796 durakta medyan fark ~0,1 m). Ham değerler `stop_*_ham` sütunlarında. 3 durak düzeltilemedi (boş).
 - `ham/hat_durak_sirasi.csv` (DurakDetay_GYY) koordinatları temiz; durak sırası için bunu tercih et.
 - GTFS route adları çift kodlanmış (`KADIKÃ–Y`) → `ham/gtfs/gtfs_routes_secili.csv` düzeltildi; yeni indirmeler için `gtfs_karakter_duzelt.py`.
 - GTFS `calendar` 2026-03-16 → 2026-12-31 geçerli (0=hafta içi, 6=Cmt, 7=Paz).
-- Saatlik yolcu sunucusu Range desteklemiyor; kopan indirme baştan başlar (script 3 kez dener).
 - `hourly_transportation_202411/202412.csv` sadece başlık satırı içeriyor.
 - Diğer kullanışlı setler (henüz çekilmedi): *Hourly Traffic Density Data Set* (trafik yoğunluğu), *Trafik İndeks Web Servisi*, *İETT Hat Güzergahları* GeoJSON (257 MB).

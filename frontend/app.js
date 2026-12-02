@@ -8,7 +8,10 @@
 {
 const { createApp, reactive, computed, h, onMounted, watch, nextTick, ref } = Vue;
 
-const HAT_RENK = { '34': '#d62839', '14M': '#1c64c8', '12': '#16955a', 'T4': '#7a3fa5' };
+const HAT_RENK = { '34': '#d62839', '14M': '#1c64c8', '12': '#16955a', 'T4': '#7a3fa5',
+  // gerçek veri modu (veri/scripts/uygulamaya_aktar.py): metrobüs varyantları kırmızı tonları
+  '34A': '#b71c2c', '34AS': '#e04a3f', '34B': '#9c1b28', '34BZ': '#f06a4f', '34C': '#c2303b',
+  '34G': '#e8333f', '34Z': '#a3202f', '500T': '#e07b00', '15F': '#16955a' };
 const hatRenk = (k) => HAT_RENK[k] || '#444';
 const SEVIYE_RENK = { 'Boş': 'var(--c-bos)', 'Rahat': 'var(--c-rahat)', 'Kalabalık': 'var(--c-kal)', 'Çok Kalabalık': 'var(--c-cok)', 'Bilinmiyor': 'var(--line)' };
 const seviye = (o) => o == null ? 'Bilinmiyor' : o < 35 ? 'Boş' : o < 60 ? 'Rahat' : o < 85 ? 'Kalabalık' : 'Çok Kalabalık';

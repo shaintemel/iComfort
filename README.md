@@ -93,7 +93,20 @@ npm start                 # http://localhost:3000
 
 Arayüze `http://localhost:3000` adresinden erişilir. API'ye ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve veritabanından alınmış örnek veriyle çalışır. `frontend/index.html` dosyası doğrudan bir statik sunucuda da açılabilir.
 
-> **Not:** Duraklar gerçek İstanbul konumlarına yakındır. Hatlar, araçlar, yolcu sayımları ve hava durumu ise **sentetik** veridir ve kurulum anına göre son 28 gün için üretilir. İETT ve Open-Meteo entegrasyonu tamamlandığında bu veriler gerçek kaynaklarla değiştirilecektir.
+> **Not:** Yukarıdaki kurulum **demo modudur**: duraklar gerçek İstanbul konumlarına yakındır; hatlar, araçlar, yolcu sayımları ve hava durumu **sentetiktir** ve kurulum anına göre son 28 gün için üretilir. `09_testler.sql` bu demo veriyle çalışır.
+
+### Gerçek veri modu (İETT + İBB Açık Veri + Open-Meteo)
+
+Demo verisi yerine gerçek durak, hat, araç, sefer ve hava verisiyle kurar. Gereksinim: Python 3 ve `pip install psycopg2-binary`.
+
+```bash
+cd veri/scripts
+python db_kur.py --sifre "..."            # 1) gerçek veriyi 'icomfort' şemasına yükler (ayrıntı: veri/README.md)
+python uygulamaya_aktar.py --sifre "..."  # 2) uygulamanın 'durak' şemasını db/01-07 ile kurar, gerçek veriyle doldurur
+python canli_veri_toplayici.py --db --sifre "..."   # (isteğe bağlı) canlı araç konumu ve hava
+```
+
+`uygulamaya_aktar.py` duraklarını, hatlarını, güzergâhlarını, araçlarını (İETT kapı no), geçmiş seferlerini (İETT sefer arşivi), gelecek seferlerini (İETT planlı tarife) ve saatlik havasını (Open-Meteo) **gerçek** kaynaktan alır. Açık veride sefer × durak yolcu sayımı olmadığından `yolcu_sayim` son 7 günün tamamlanan seferleri için 2023–2024 gerçek saatlik İstanbulkart binişlerinden **tahmini** üretilir; `fn_tahmini_doluluk` bunun üzerinden çalışır, ML servisi `doluluk_tahmini` tablosuna yazdığında onun tahmini önceliklidir. Veriyi güncellemek için script tekrar çalıştırılır (her seferinde `durak` şemasını baştan kurar).
 
 ---
 
