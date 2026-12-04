@@ -1,9 +1,19 @@
 -- =====================================================================
 --  11_konum_prosedurler.sql : Canlı konum prosedürleri
 --    sp_konum_toplu_yaz – bir SOAP turunun tamamını tek çağrıda yazar
+--    sp_konum_arsivle   – eski aylık bölümleri arşiv şemasına taşır
 -- =====================================================================
 SET search_path = durak, public;
 
+CREATE SCHEMA IF NOT EXISTS arsiv;
+
+ALTER TABLE toplama_log ADD COLUMN IF NOT EXISTS not_metni text;
+
+
+-- ---------------------------------------------------------------------
+--  P1) Toplu yazma: bir hattın SOAP yanıtının tamamını işler.
+--      Doğrulama, tekrar kontrolü ve loglama tek yerde toplanır.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE PROCEDURE sp_konum_toplu_yaz(
     p_hat_kodu      varchar,
     p_payload       jsonb,
@@ -80,5 +90,67 @@ BEGIN
 
     RAISE NOTICE 'hat=% gelen=% eklenen=% gecersiz=%',
                  p_hat_kodu, v_gelen, p_eklenen, v_gecersiz;
+END;
+$$;
+
+
+-- ---------------------------------------------------------------------
+--  P2) Arşivleme: eski aylık bölümleri ayırıp arsiv şemasına taşır.
+--      DELETE yerine DETACH PARTITION kullanılır: satır sayısından
+--      bağımsız, WAL üretmez, tabloyu kilitlemez.
+--
+--      NOT: Bu prosedürde bilerek SET search_path yoktur. SET yan tümcesi
+--      olan prosedürler atomik bağlamda çalışır ve COMMIT yapamaz; burada
+--      her bölümü kendi işleminde taşıyabilmek için buna ihtiyacımız var.
+--      Bu yüzden nesne adları tam nitelikli (durak.*) yazılmıştır.
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE PROCEDURE durak.sp_konum_arsivle(p_ay_saklama integer DEFAULT 2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_sinir    date := (date_trunc('month', now())
+                        - make_interval(months => p_ay_saklama))::date;
+    v_bolumler text[];
+    v_ad       text;
+    v_satir    bigint;
+    v_toplam   bigint := 0;
+BEGIN
+    IF p_ay_saklama < 1 THEN
+        RAISE EXCEPTION 'Saklama süresi en az 1 ay olmalı (verilen: %)', p_ay_saklama
+              USING ERRCODE = '22023';
+    END IF;
+
+    -- Bölüm adları ÖNCE diziye alınır: açık bir sorgu imleci üzerinde COMMIT edilemez.
+    SELECT array_agg(c.relname ORDER BY c.relname) INTO v_bolumler
+    FROM pg_class c
+    JOIN pg_inherits  i ON i.inhrelid = c.oid
+    JOIN pg_class     p ON p.oid      = i.inhparent
+    JOIN pg_namespace n ON n.oid      = p.relnamespace
+    WHERE n.nspname = 'durak'
+      AND p.relname = 'arac_konum'
+      AND c.relname ~ '^arac_konum_[0-9]{6}$'
+      AND to_date(right(c.relname, 6), 'YYYYMM') < v_sinir;
+
+    IF v_bolumler IS NULL THEN
+        RAISE NOTICE 'Arşivlenecek bölüm yok (sınır: %)', v_sinir;
+        RETURN;
+    END IF;
+
+    FOREACH v_ad IN ARRAY v_bolumler LOOP
+        EXECUTE format('SELECT count(*) FROM durak.%I', v_ad) INTO v_satir;
+
+        EXECUTE format('ALTER TABLE durak.arac_konum DETACH PARTITION durak.%I', v_ad);
+        EXECUTE format('ALTER TABLE durak.%I SET SCHEMA arsiv', v_ad);
+
+        INSERT INTO durak.toplama_log (kaynak, eklenen, not_metni)
+        VALUES ('arsivleme', v_satir, v_ad);
+
+        v_toplam := v_toplam + v_satir;
+        RAISE NOTICE 'Bölüm arşive taşındı: % (% satır)', v_ad, v_satir;
+
+        COMMIT;   -- her bölüm kendi işleminde; PROCEDURE'da mümkün, FUNCTION'da değil
+    END LOOP;
+
+    RAISE NOTICE 'Toplam % satır arşivlendi', v_toplam;
 END;
 $$;
