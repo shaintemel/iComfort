@@ -19,3 +19,7 @@
 \echo '>> 08 Örnek veri'
 \i 08_ornek_veri.sql
 \echo '>> Kurulum tamamlandı. Testler için: psql -d icomfort -f 09_testler.sql'
+\echo '>> 10 Canlı konum katmanı'
+\i 10_canli_konum.sql
+\echo '>> 11 Konum prosedürleri'
+\i 11_konum_prosedurler.sql
