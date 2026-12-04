@@ -1,0 +1,342 @@
+openapi: 3.0.3
+
+info:
+  title: Kalabalık Tahminli Akıllı Durak Asistanı API
+  version: 1.0.0
+  description: >
+    API Gateway — SOA mimarisinin 5. katmanı. Vue.js arayüzü ile
+    PostgreSQL veritabanı ve gRPC doluluk tahmin servisi arasındaki
+    tek giriş noktası. Kimlik doğrulama JWT ile yapılır.
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Geliştirme
+
+tags:
+  - name: auth
+    description: Kayıt ve oturum
+  - name: duraklar
+  - name: hatlar
+  - name: canli
+    description: İETT'den toplanan canlı araç konumları
+  - name: favoriler
+  - name: tahmin
+
+paths:
+
+  /health:
+    get:
+      tags: [canli]
+      summary: Servis ve bağımlılık durumu
+      security: []
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  durum:    { type: string, example: ayakta }
+                  veritabani: { type: boolean }
+                  grpc:     { type: boolean }
+
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Yeni kullanıcı kaydı
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ad_soyad, eposta, sifre]
+              properties:
+                ad_soyad: { type: string, example: Ayşe Demir }
+                eposta:   { type: string, format: email }
+                sifre:    { type: string, minLength: 8 }
+                telefon:  { type: string, pattern: '^05[0-9]{9}$' }
+      responses:
+        '201': { description: Oluşturuldu }
+        '400': { description: Geçersiz veri }
+        '409': { description: E-posta zaten kayıtlı }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Oturum aç, JWT al
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eposta, sifre]
+              properties:
+                eposta: { type: string, format: email }
+                sifre:  { type: string }
+      responses:
+        '200':
+          description: Jeton
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  kullanici:
+                    type: object
+                    properties:
+                      kullanici_id: { type: integer }
+                      ad_soyad:     { type: string }
+                      rol:          { type: string, enum: [yolcu, operator, admin] }
+        '401': { description: Geçersiz kimlik }
+
+  /stops:
+    get:
+      tags: [duraklar]
+      summary: Konuma yakın duraklar
+      security: []
+      parameters:
+        - { name: lat, in: query, required: true,  schema: { type: number, example: 40.9910 } }
+        - { name: lng, in: query, required: true,  schema: { type: number, example: 29.0250 } }
+        - { name: r,   in: query, required: false, schema: { type: number, default: 1.0 }, description: Yarıçap (km) }
+      responses:
+        '200':
+          description: Durak listesi
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Durak' }
+
+  /stops/{durak_id}/arrivals:
+    get:
+      tags: [duraklar]
+      summary: Durağa yaklaşan seferler ve tahmini doluluk
+      security: []
+      parameters:
+        - { name: durak_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Yaklaşan seferler
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Sefer' }
+
+  /lines:
+    get:
+      tags: [hatlar]
+      summary: Hat listesi
+      security: []
+      responses:
+        '200':
+          description: Hatlar
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    hat_id:   { type: integer }
+                    hat_kodu: { type: string, example: '34' }
+                    hat_adi:  { type: string }
+
+  /lines/{hat_kodu}/route:
+    get:
+      tags: [hatlar]
+      summary: Hattın sıralı durak listesi (harita çizimi)
+      security: []
+      parameters:
+        - { name: hat_kodu, in: path,  required: true,  schema: { type: string } }
+        - { name: yon,      in: query, required: false, schema: { type: string, enum: [G, D], default: G } }
+      responses:
+        '200':
+          description: Güzergâh
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    sira_no:      { type: integer }
+                    durak_id:     { type: integer }
+                    durak_adi:    { type: string }
+                    enlem:        { type: number }
+                    boylam:       { type: number }
+                    ort_varis_dk: { type: integer }
+
+  /lines/{hat_kodu}/alternatives:
+    get:
+      tags: [tahmin]
+      summary: Alternatif sefer önerisi — projenin ana özelliği
+      description: >
+        Durağa gelecek seferleri doluluk tahmini ve bekleme süresiyle
+        birlikte listeler, konfor puanına göre en iyisini işaretler.
+      security: []
+      parameters:
+        - { name: hat_kodu,   in: path,  required: true,  schema: { type: string } }
+        - { name: stop_id,    in: query, required: true,  schema: { type: integer } }
+        - { name: pencere_dk, in: query, required: false, schema: { type: integer, default: 45 } }
+      responses:
+        '200':
+          description: Aday seferler
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Oneri' }
+
+  /live/vehicles:
+    get:
+      tags: [canli]
+      summary: İETT'den toplanan son araç konumları
+      security: []
+      parameters:
+        - { name: hat_kodu, in: query, required: false, schema: { type: string, example: 34G } }
+      responses:
+        '200':
+          description: Araçların son bilinen konumu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AracKonum' }
+
+  /predict:
+    post:
+      tags: [tahmin]
+      summary: gRPC doluluk tahmin servisine vekil
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sefer_id, durak_id]
+              properties:
+                sefer_id: { type: integer }
+                durak_id: { type: integer }
+      responses:
+        '200':
+          description: Tahmin
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  oran:         { type: number, example: 72.4 }
+                  seviye:       { type: string }
+                  guven:        { type: number }
+                  model_surumu: { type: string }
+                  kaynak:       { type: string, enum: [grpc, veritabani] }
+        '503': { description: Tahmin servisi erişilemez }
+
+  /favorites:
+    get:
+      tags: [favoriler]
+      summary: Oturumdaki kullanıcının favorileri
+      responses:
+        '200':
+          description: Favoriler
+        '401': { description: Jeton gerekli }
+    post:
+      tags: [favoriler]
+      summary: Favori ekle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durak_id]
+              properties:
+                durak_id: { type: integer }
+                hat_id:   { type: integer, nullable: true }
+                etiket:   { type: string }
+      responses:
+        '201': { description: Eklendi }
+        '401': { description: Jeton gerekli }
+
+  /favorites/{favori_id}:
+    delete:
+      tags: [favoriler]
+      summary: Favori sil
+      parameters:
+        - { name: favori_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Silindi }
+        '401': { description: Jeton gerekli }
+
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+
+    Durak:
+      type: object
+      properties:
+        durak_id:   { type: integer }
+        durak_kodu: { type: string }
+        durak_adi:  { type: string, example: Söğütlüçeşme }
+        enlem:      { type: number }
+        boylam:     { type: number }
+        mesafe_km:  { type: number }
+        hatlar:     { type: string, example: '12, 14M, 34' }
+
+    Sefer:
+      type: object
+      properties:
+        sefer_id:     { type: integer }
+        hat_kodu:     { type: string }
+        yon:          { type: string, enum: [G, D] }
+        plaka:        { type: string }
+        varis_zamani: { type: string, format: date-time }
+        tahmini_oran: { type: number, nullable: true }
+        seviye:       { $ref: '#/components/schemas/Seviye' }
+
+    Oneri:
+      type: object
+      properties:
+        sefer_id:     { type: integer }
+        hat_kodu:     { type: string }
+        hat_adi:      { type: string }
+        yon:          { type: string, enum: [G, D] }
+        varis_zamani: { type: string, format: date-time }
+        bekleme_dk:   { type: integer }
+        tahmini_oran: { type: number, nullable: true }
+        seviye:       { $ref: '#/components/schemas/Seviye' }
+        ayni_hat:     { type: boolean }
+        konfor_puani: { type: number }
+        onerilen:     { type: boolean }
+
+    AracKonum:
+      type: object
+      properties:
+        kapino:           { type: string, example: A5013 }
+        hat_kodu:         { type: string, example: 34G }
+        hat_adi:          { type: string }
+        yon:              { type: string, example: ZİNCİRLİKUYU }
+        enlem:            { type: number }
+        boylam:           { type: number }
+        yakin_durak_kodu: { type: string }
+        olcum_zamani:     { type: string, format: date-time }
+
+    Seviye:
+      type: string
+      enum: [Bilinmiyor, Boş, Rahat, Kalabalık, Çok Kalabalık]
+
+security:
+  - bearerAuth: []
