@@ -1,7 +1,9 @@
+
 // API Gateway — SOA mimarisinin 5. katmanı.
 const express = require("express");
 const { sorgu, islem, havuz } = require("./db");
 const { jetonUret, jetonOku, jetonGerekli } = require("./auth");
+const { tahminEt, seferOner, ayaktaMi, ADRES: GRPC_ADRES } = require("./grpc");
 
 const swaggerUi = require("swagger-ui-express");
 const YAML = require("yamljs");
@@ -35,7 +37,12 @@ app.use(API, rateLimit({
 // --- Sağlık ---------------------------------------------------------
 app.get(`${API}/health`, sar(async (_i, y) => {
   await sorgu("SELECT 1");
-  y.json({ durum: "ayakta", veritabani: true, grpc: false });
+  y.json({
+    durum: "ayakta",
+    veritabani: true,
+    grpc: await ayaktaMi(),
+    grpc_adres: GRPC_ADRES,
+  });
 }));
 
 // --- Kimlik ---------------------------------------------------------
@@ -170,7 +177,82 @@ app.delete(`${API}/favorites/:favori_id`, jetonGerekli(), sar(async (i, y) => {
   );
   y.status(204).end();
 }));
+// --- Tahmin: gRPC, erişilemezse veritabanına düşer --------------------
+app.post(`${API}/predict`, sar(async (i, y) => {
+  const { sefer_id, durak_id } = i.body ?? {};
+  if (!sefer_id || !durak_id) {
+    return y.status(400).json({ hata: "sefer_id ve durak_id zorunlu" });
+  }
 
+  try {
+    const r = await tahminEt({ trip_id: sefer_id, stop_id: durak_id });
+    const oran = Number(r.occupancy_percent);
+    const s = await sorgu("SELECT durak.fn_doluluk_seviyesi($1) AS seviye", [oran]);
+    return y.json({
+      oran,
+      seviye: s[0].seviye,
+      guven: Number(r.confidence),
+      model_surumu: r.model_version,
+      onbellek: r.from_cache,
+      kaynak: "grpc",
+    });
+  } catch (e) {
+    // Tahmin servisi yoksa sistem durmaz: fn_tahmini_doluluk geçmiş
+    // ortalama + hava düzeltmesiyle bir değer üretir.
+    console.warn(`[${i.id}] gRPC erisilemedi (${e.code ?? e.message}) -> veritabani`);
+    const r = await sorgu(
+      `SELECT o.oran, durak.fn_doluluk_seviyesi(o.oran) AS seviye
+         FROM durak.fn_tahmini_doluluk($1, $2) AS o(oran)`,
+      [sefer_id, durak_id]
+    );
+    if (r[0]?.oran == null) {
+      return y.status(503).json({ hata: "Tahmin üretilemedi", kaynak: "yok" });
+    }
+    return y.json({
+      oran: Number(r[0].oran),
+      seviye: r[0].seviye,
+      guven: null,
+      model_surumu: null,
+      onbellek: false,
+      kaynak: "veritabani",
+    });
+  }
+}));
+
+// --- Öneri: eşiğin altındaki ilk sefer (gRPC) -------------------------
+app.get(`${API}/recommend`, sar(async (i, y) => {
+  const durakId = Number(i.query.stop_id);
+  const hatKodu = i.query.hat_kodu;
+  const esik    = Number(i.query.esik ?? 70);
+  if (!durakId || !hatKodu) {
+    return y.status(400).json({ hata: "stop_id ve hat_kodu zorunlu" });
+  }
+
+  const hat = await sorgu(
+    "SELECT hat_id FROM durak.hat WHERE hat_kodu = $1 AND aktif", [hatKodu]
+  );
+  if (hat.length === 0) return y.status(404).json({ hata: "Hat bulunamadı" });
+
+  try {
+    const r = await seferOner({
+      stop_id: durakId,
+      line_id: hat[0].hat_id,
+      threshold_percent: esik,
+    });
+    if (!r.found) {
+      return y.status(404).json({ hata: "Eşiğin altında sefer bulunamadı", esik });
+    }
+    y.json({
+      sefer_id: Number(r.trip_id),
+      bekleme_dk: r.wait_minutes,
+      tahmini_oran: Number(r.predicted_percent),
+      hat_kodu: r.line_code,
+      kaynak: "grpc",
+    });
+  } catch (e) {
+    y.status(503).json({ hata: "Tahmin servisi erişilemez", kod: e.code });
+  }
+}));
 // --- Hata -> HTTP eşlemesi ------------------------------------------
 app.use((hata, istek, yanit, _sonraki) => {
   const esleme = {
