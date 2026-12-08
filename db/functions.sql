@@ -1,0 +1,44 @@
+-- functions.sql : Uye 3 kullanici tanimli fonksiyonlari
+SET search_path = durak, public;
+
+-- F-A) Bir seferin tepe doluluk orani (yuzde)
+--      Seferin en kalabalik anindaki yolcu sayisi / arac kapasitesi.
+--      Sefer yoksa ya da hic sayim yoksa NULL doner.
+CREATE OR REPLACE FUNCTION fn_doluluk_orani(p_sefer_id bigint)
+RETURNS numeric
+LANGUAGE sql STABLE
+SET search_path = durak, public
+AS $$
+    SELECT round(100.0 * max(ys.aractaki_yolcu) / a.toplam_kapasite, 1)
+    FROM sefer s
+    JOIN arac a         ON a.arac_id = s.arac_id
+    JOIN yolcu_sayim ys ON ys.sefer_id = s.sefer_id
+    WHERE s.sefer_id = p_sefer_id
+    GROUP BY a.toplam_kapasite;
+$$;
+
+-- F-B) Esigin altinda dolulukta gelen ilk sefer
+--      p_esik: kabul edilen en yuksek tahmini doluluk (yuzde)
+--      Pencerede uygun sefer yoksa bos doner.
+CREATE OR REPLACE FUNCTION fn_sonraki_bos_sefer(
+    p_durak_id    integer,
+    p_hat_id      integer,
+    p_esik        numeric     DEFAULT 60,
+    p_zaman       timestamptz DEFAULT now(),
+    p_pencere_dk  integer     DEFAULT 120)
+RETURNS TABLE (
+    sefer_id      bigint,
+    hat_kodu      varchar,
+    varis_zamani  timestamptz,
+    bekleme_dk    integer,
+    tahmini_oran  numeric)
+LANGUAGE sql STABLE
+SET search_path = durak, public
+AS $$
+    SELECT a.sefer_id, a.hat_kodu, a.varis_zamani, a.bekleme_dk, a.tahmini_oran
+    FROM fn_alternatif_seferler(p_durak_id, p_hat_id, p_zaman, p_pencere_dk) a
+    WHERE a.ayni_hat
+      AND a.tahmini_oran <= p_esik
+    ORDER BY a.varis_zamani
+    LIMIT 1;
+$$;

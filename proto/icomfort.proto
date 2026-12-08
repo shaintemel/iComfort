@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package icomfort.v1;
+
+// Doluluk tahmin ve oneri servisi (gRPC sozlesmesi, surum v1)
+service OccupancyService {
+  // Bir seferin belirli bir duraktaki tahmini doluluk yuzdesi
+  rpc PredictOccupancy (PredictRequest) returns (PredictResponse);
+
+  // Doluluk esiginin altinda gelen ilk seferi oner
+  rpc RecommendTrip (RecommendRequest) returns (RecommendResponse);
+}
+
+message PredictRequest {
+  int64 trip_id = 1;   // veritabanindaki sefer_id
+  int32 stop_id = 2;   // veritabanindaki durak_id
+}
+
+message PredictResponse {
+  double occupancy_percent = 1;  // 0-100, veritabanindaki birimle ayni
+  double confidence = 2;         // 0-1 arasi guven skoru
+  string model_version = 3;      // ornek: xgb-v1.2
+  bool from_cache = 4;           // cache'ten mi geldi (gecikme olcumu icin)
+}
+
+message RecommendRequest {
+  int32 stop_id = 1;             // bekledigin durak
+  int32 line_id = 2;             // binecegin hat (hat_id)
+  double threshold_percent = 3;  // kabul edilen en yuksek doluluk yuzdesi
+}
+
+message RecommendResponse {
+  bool found = 1;                // false: uygun sefer yok
+  int64 trip_id = 2;
+  int32 wait_minutes = 3;
+  double predicted_percent = 4;
+  string line_code = 5;
+}
