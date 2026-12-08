@@ -37,9 +37,10 @@ paths:
               schema:
                 type: object
                 properties:
-                  durum:    { type: string, example: ayakta }
+                  durum:      { type: string, example: ayakta }
                   veritabani: { type: boolean }
-                  grpc:     { type: boolean }
+                  grpc:       { type: boolean }
+                  grpc_adres: { type: string, example: 'localhost:50051' }
 
   /auth/register:
     post:
@@ -214,6 +215,10 @@ paths:
     post:
       tags: [tahmin]
       summary: gRPC doluluk tahmin servisine vekil
+      description: >
+        Üye 3'ün gRPC servisindeki PredictOccupancy metodunu çağırır.
+        Servise ulaşılamazsa veritabanındaki fn_tahmini_doluluk
+        fonksiyonuna düşer; kaynak alanı hangisinin kullanıldığını söyler.
       requestBody:
         required: true
         content:
@@ -233,10 +238,41 @@ paths:
                 type: object
                 properties:
                   oran:         { type: number, example: 72.4 }
-                  seviye:       { type: string }
-                  guven:        { type: number }
-                  model_surumu: { type: string }
+                  seviye:       { $ref: '#/components/schemas/Seviye' }
+                  guven:        { type: number, nullable: true }
+                  model_surumu: { type: string, nullable: true }
+                  onbellek:     { type: boolean, description: Tahmin gRPC önbelleğinden mi geldi }
                   kaynak:       { type: string, enum: [grpc, veritabani] }
+        '400': { description: Eksik parametre }
+        '503': { description: Tahmin üretilemedi }
+
+  /recommend:
+    get:
+      tags: [tahmin]
+      summary: Doluluk eşiğinin altındaki ilk seferi öner (gRPC)
+      description: >
+        Üye 3'ün gRPC servisindeki RecommendTrip metodunu çağırır.
+        Servis erişilemezse 503 döner.
+      security: []
+      parameters:
+        - { name: stop_id,  in: query, required: true,  schema: { type: integer } }
+        - { name: hat_kodu, in: query, required: true,  schema: { type: string, example: '34' } }
+        - { name: esik,     in: query, required: false, schema: { type: number, default: 70 }, description: Kabul edilen en yüksek doluluk yüzdesi }
+      responses:
+        '200':
+          description: Önerilen sefer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sefer_id:     { type: integer }
+                  bekleme_dk:   { type: integer }
+                  tahmini_oran: { type: number }
+                  hat_kodu:     { type: string }
+                  kaynak:       { type: string, enum: [grpc] }
+        '400': { description: Eksik parametre }
+        '404': { description: Hat bulunamadı ya da eşiğin altında sefer yok }
         '503': { description: Tahmin servisi erişilemez }
 
   /favorites:
