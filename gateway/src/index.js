@@ -1,5 +1,6 @@
 
 // API Gateway — SOA mimarisinin 5. katmanı.
+const path = require("path");
 const express = require("express");
 const { sorgu, islem, havuz } = require("./db");
 const { jetonUret, jetonOku, jetonGerekli } = require("./auth");
@@ -11,6 +12,24 @@ const rateLimit = require("express-rate-limit");
 
 const app = express();
 app.use(express.json());
+
+// CORS: arayüz başka bir porttan (ör. Live Server 5500) açıldığında tarayıcı
+// isteklere izin versin. Kimlik çerez değil Bearer jetonla taşındığı için
+// varsayılan "*" güvenlidir; dağıtımda CORS_ORIGIN ile daraltılabilir.
+const IZINLI = (process.env.CORS_ORIGIN ?? "*").split(",").map((x) => x.trim());
+app.use((istek, yanit, sonraki) => {
+  const kaynak = istek.headers.origin;
+  if (kaynak && (IZINLI.includes("*") || IZINLI.includes(kaynak))) {
+    yanit.set("Access-Control-Allow-Origin", IZINLI.includes("*") ? "*" : kaynak);
+    yanit.set("Vary", "Origin");
+    yanit.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    yanit.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    yanit.set("Access-Control-Expose-Headers", "RateLimit, RateLimit-Policy, Retry-After");
+  }
+  if (istek.method === "OPTIONS") return yanit.status(204).end();
+  sonraki();
+});
+
 app.use(jetonOku);
 
 app.use((istek, _yanit, sonraki) => {
@@ -21,6 +40,9 @@ app.use((istek, _yanit, sonraki) => {
 
 const API = "/api/v1";
 const sar = (f) => (i, y, s) => Promise.resolve(f(i, y, s)).catch(s);
+
+// Vue arayüzü aynı porttan: http://localhost:8080/ (CORS'a gerek kalmaz)
+app.use(express.static(path.join(__dirname, "../../frontend")));
 
 // Sözleşmeyi gezilebilir hale getir: http://localhost:8080/docs
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(YAML.load(__dirname + "/../openapi.yaml")));
@@ -70,8 +92,23 @@ app.post(`${API}/auth/login`, sar(async (i, y) => {
 
 // --- Duraklar -------------------------------------------------------
 app.get(`${API}/stops`, sar(async (i, y) => {
-  const { lat, lng, r } = i.query;
-  if (!lat || !lng) return y.status(400).json({ hata: "lat ve lng zorunlu" });
+  const { lat, lng, r, q } = i.query;
+  // Konum yoksa tüm aktif duraklar (q verilirse ada göre arama)
+  if (!lat && !lng) {
+    return y.json(await sorgu(
+      `SELECT d.durak_id, d.durak_kodu, d.durak_adi, d.enlem, d.boylam, i.ilce_adi,
+              (SELECT string_agg(DISTINCT h.hat_kodu, ', ' ORDER BY h.hat_kodu)
+                 FROM durak.hat_durak hd JOIN durak.hat h ON h.hat_id = hd.hat_id
+                WHERE hd.durak_id = d.durak_id AND h.aktif) AS hatlar
+         FROM durak.durak d
+         LEFT JOIN durak.ilce i ON i.ilce_id = d.ilce_id
+        WHERE d.aktif
+          AND ($1::text IS NULL OR lower(d.durak_adi) LIKE '%' || lower($1) || '%')
+        ORDER BY d.durak_adi`,
+      [q?.trim() || null]
+    ));
+  }
+  if (!lat || !lng) return y.status(400).json({ hata: "lat ve lng birlikte verilmeli" });
   y.json(await sorgu(
     "SELECT * FROM durak.fn_yakin_duraklar($1, $2, $3)",
     [Number(lat), Number(lng), Number(r ?? 1.0)]
@@ -87,6 +124,44 @@ app.get(`${API}/stops/:durak_id/arrivals`, sar(async (i, y) => {
       LIMIT 20`,
     [Number(i.params.durak_id)]
   ));
+}));
+
+// Saatlik doluluk profili (geçmiş ölçümlerin özeti, mv_durak_saatlik_doluluk)
+app.get(`${API}/stops/:durak_id/profile`, sar(async (i, y) => {
+  const gun = i.query.gun ?? "hafta_ici";
+  if (!["hafta_ici", "hafta_sonu"].includes(gun)) {
+    return y.status(400).json({ hata: "gun hafta_ici ya da hafta_sonu olmalı" });
+  }
+  y.json(await sorgu(
+    `SELECT m.saat::int AS saat,
+            round(avg(m.ort_oran), 1)::float8 AS ort_oran,
+            max(m.p90_oran)::float8           AS p90_oran
+       FROM durak.mv_durak_saatlik_doluluk m
+       JOIN durak.hat h ON h.hat_id = m.hat_id
+      WHERE m.durak_id = $1 AND m.gun_tipi = $2 AND m.ort_oran > 0
+        AND ($3::text IS NULL OR h.hat_kodu = $3)
+      GROUP BY m.saat
+      ORDER BY m.saat`,
+    [Number(i.params.durak_id), gun, i.query.hat_kodu ?? null]
+  ));
+}));
+
+// Durağın ilçesindeki son 3 saatin en güncel hava ölçümü
+app.get(`${API}/stops/:durak_id/weather`, sar(async (i, y) => {
+  const r = await sorgu(
+    `SELECT hk.kategori::text AS kategori, hk.aciklama, hv.sicaklik_c::float8 AS sicaklik_c,
+            hv.yagis_mm::float8 AS yagis_mm, hv.olcum_zamani
+       FROM durak.durak d
+       JOIN durak.hava_durumu hv ON hv.ilce_id = d.ilce_id
+       JOIN durak.hava_kosulu hk ON hk.wmo_kodu = hv.wmo_kodu
+      WHERE d.durak_id = $1
+        AND hv.olcum_zamani <= now() AND hv.olcum_zamani > now() - interval '3 hours'
+      ORDER BY hv.olcum_zamani DESC
+      LIMIT 1`,
+    [Number(i.params.durak_id)]
+  );
+  if (r.length === 0) return y.status(404).json({ hata: "Güncel hava ölçümü yok" });
+  y.json(r[0]);
 }));
 
 // --- Hatlar ---------------------------------------------------------
@@ -177,6 +252,42 @@ app.delete(`${API}/favorites/:favori_id`, jetonGerekli(), sar(async (i, y) => {
   );
   y.status(204).end();
 }));
+// --- Analiz (salt okunur toplu veri; kişisel veri içermez) ------------
+app.get(`${API}/analytics/weather`, sar(async (_i, y) => {
+  y.json(await sorgu(
+    `SELECT kategori::text AS kategori, olcum_sayisi::int AS olcum_sayisi,
+            ort_doluluk::float8 AS ort_doluluk,
+            genel_ortalamaya_orani::float8 AS genel_ortalamaya_orani
+       FROM durak.v_hava_doluluk_etkisi
+      ORDER BY genel_ortalamaya_orani DESC`
+  ));
+}));
+
+app.get(`${API}/analytics/line-performance`, sar(async (i, y) => {
+  const gun = Math.min(Math.max(Number(i.query.gun ?? 14) || 14, 1), 90);
+  y.json(await sorgu(
+    `SELECT hat_kodu, gun::text AS gun, sefer_sayisi::int AS sefer_sayisi,
+            toplam_binen::int AS toplam_binen, ort_doluluk::float8 AS ort_doluluk,
+            asiri_kalabalik_olcum::int AS asiri_kalabalik_olcum
+       FROM durak.v_hat_gunluk_performans
+      WHERE gun > current_date - $1::int AND gun <= current_date
+      ORDER BY gun, hat_kodu`,
+    [gun]
+  ));
+}));
+
+// --- Yönetim: kullanıcı listesi MASKELİ -------------------------------
+// v_kullanici_maskeli açık veriyi yalnızca rol_admin üyelerine gösterir.
+// Gateway (gateway_app) admin değildir; JWT'deki rol admin olsa bile API
+// maskeli döner. Maskesiz veri sadece doğrudan db_admin bağlantısıyla görülür.
+app.get(`${API}/admin/users`, jetonGerekli(["operator", "admin"]), sar(async (_i, y) => {
+  y.json(await sorgu(
+    `SELECT kullanici_id, ad_soyad, eposta, telefon, rol, kayit_tarihi::text AS kayit_tarihi, aktif
+       FROM durak.v_kullanici_maskeli
+      ORDER BY kullanici_id`
+  ));
+}));
+
 // --- Tahmin: gRPC, erişilemezse veritabanına düşer --------------------
 app.post(`${API}/predict`, sar(async (i, y) => {
   const { sefer_id, durak_id } = i.body ?? {};

@@ -21,6 +21,8 @@ tags:
     description: İETT'den toplanan canlı araç konumları
   - name: favoriler
   - name: tahmin
+  - name: analiz
+  - name: yonetim
 
 paths:
 
@@ -99,12 +101,17 @@ paths:
   /stops:
     get:
       tags: [duraklar]
-      summary: Konuma yakın duraklar
+      summary: Konuma yakın duraklar ya da tüm duraklar
+      description: >
+        lat ve lng birlikte verilirse yarıçap içindeki duraklar mesafeye göre
+        sıralı döner. İkisi de verilmezse tüm aktif duraklar döner; q ile ada
+        göre filtrelenir.
       security: []
       parameters:
-        - { name: lat, in: query, required: true,  schema: { type: number, example: 40.9910 } }
-        - { name: lng, in: query, required: true,  schema: { type: number, example: 29.0250 } }
+        - { name: lat, in: query, required: false, schema: { type: number, example: 40.9910 } }
+        - { name: lng, in: query, required: false, schema: { type: number, example: 29.0250 } }
         - { name: r,   in: query, required: false, schema: { type: number, default: 1.0 }, description: Yarıçap (km) }
+        - { name: q,   in: query, required: false, schema: { type: string }, description: Durak adında arama (konumsuz kullanımda) }
       responses:
         '200':
           description: Durak listesi
@@ -129,6 +136,124 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Sefer' }
+
+  /stops/{durak_id}/profile:
+    get:
+      tags: [duraklar]
+      summary: Durağın saatlik ortalama doluluk profili
+      security: []
+      parameters:
+        - { name: durak_id, in: path, required: true, schema: { type: integer } }
+        - { name: gun, in: query, required: false, schema: { type: string, enum: [hafta_ici, hafta_sonu], default: hafta_ici } }
+        - { name: hat_kodu, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Saat başına ortalama ve p90 doluluk (yüzde)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    saat:     { type: integer }
+                    ort_oran: { type: number }
+                    p90_oran: { type: number }
+        '400': { description: Geçersiz gun değeri }
+
+  /stops/{durak_id}/weather:
+    get:
+      tags: [duraklar]
+      summary: Durağın ilçesindeki güncel hava
+      security: []
+      parameters:
+        - { name: durak_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Son ölçüm
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kategori:     { type: string, example: yagmurlu }
+                  aciklama:     { type: string, example: Hafif yağmur }
+                  sicaklik_c:   { type: number }
+                  yagis_mm:     { type: number }
+                  olcum_zamani: { type: string, format: date-time }
+        '404': { description: Son 3 saatte ölçüm yok }
+
+  /analytics/weather:
+    get:
+      tags: [analiz]
+      summary: Hava kategorisine göre ortalama doluluk etkisi
+      security: []
+      responses:
+        '200':
+          description: Kategori başına özet (genel ortalamaya oran)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kategori:               { type: string }
+                    olcum_sayisi:           { type: integer }
+                    ort_doluluk:            { type: number }
+                    genel_ortalamaya_orani: { type: number }
+
+  /analytics/line-performance:
+    get:
+      tags: [analiz]
+      summary: Hat bazında günlük performans
+      security: []
+      parameters:
+        - { name: gun, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 90, default: 14 }, description: Son kaç gün }
+      responses:
+        '200':
+          description: Hat ve gün başına özet
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    hat_kodu:              { type: string }
+                    gun:                   { type: string, format: date }
+                    sefer_sayisi:          { type: integer }
+                    toplam_binen:          { type: integer }
+                    ort_doluluk:           { type: number }
+                    asiri_kalabalik_olcum: { type: integer }
+
+  /admin/users:
+    get:
+      tags: [yonetim]
+      summary: Kullanıcı listesi (e-posta, telefon, ad MASKELİ)
+      description: >
+        Yalnızca operator ve admin rolleri. Maskeleme veritabanında
+        (v_kullanici_maskeli) yapılır; gateway admin rolüne geçemediği için
+        JWT'deki rol admin olsa bile ham kişisel veri dönmez.
+      responses:
+        '200':
+          description: Maskeli kullanıcılar
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kullanici_id: { type: integer }
+                    ad_soyad:     { type: string, example: 'A*** D****' }
+                    eposta:       { type: string, example: 'ay*******@example.com' }
+                    telefon:      { type: string, nullable: true, example: '0532*****67' }
+                    rol:          { type: string, enum: [yolcu, operator, admin] }
+                    kayit_tarihi: { type: string, format: date }
+                    aktif:        { type: boolean }
+        '401': { description: Jeton gerekli }
+        '403': { description: Rol yetersiz }
 
   /lines:
     get:
@@ -327,6 +452,7 @@ components:
         durak_id:   { type: integer }
         durak_kodu: { type: string }
         durak_adi:  { type: string, example: Söğütlüçeşme }
+        ilce_adi:   { type: string, description: Yalnızca konumsuz listelemede }
         enlem:      { type: number }
         boylam:     { type: number }
         mesafe_km:  { type: number }
