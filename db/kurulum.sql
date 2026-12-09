@@ -18,4 +18,9 @@
 \i 07_guvenlik.sql
 \echo '>> 08 Örnek veri'
 \i 08_ornek_veri.sql
+\echo '>> Üye 3 fonksiyon ve view''leri'
+\i functions.sql
+\i views.sql
+\echo '>> 15 Yetkilendirme tamamlama (varsayılan yetkiler, yetki matrisi)'
+\i 15_roles.sql
 \echo '>> Kurulum tamamlandı. Testler için: psql -d icomfort -f 09_testler.sql'

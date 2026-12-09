@@ -2,11 +2,30 @@
 //  iComfort — Sunum katmanı (Vue 3 + Leaflet)
 //  Şablonlar render fonksiyonu (h) ile yazıldı: derleme adımı ve
 //  eval gerektirmez, sıkı CSP altında da çalışır.
-//  /api erişilebilirse CANLI, değilse DEMO modunda (veritabanından alınmış
-//  anlık görüntü + aynı iş kurallarının JS karşılığı) çalışır.
+//  API Gateway sözleşmesi: gateway/openapi.yaml (/api/v1).
+//  Gateway erişilebilirse CANLI, değilse DEMO modunda çalışır. Demo modu
+//  aynı sözleşmenin yanıt şekillerini üretir (veritabanından alınmış anlık
+//  görüntü + aynı iş kurallarının JS karşılığı), böylece arayüz gateway'i
+//  beklemeden geliştirilebilir.
+//
+//  Adres seçimi:  ?api=http://host:port/api/v1   → o adres (kalıcı)
+//                 ?demo                          → demo modunu zorla
+//                 sayfa 8080'den sunuluyorsa      → /api/v1 (aynı köken)
+//                 aksi halde                     → http://localhost:8080/api/v1
 // =====================================================================
 {
 const { createApp, reactive, computed, h, onMounted, watch, nextTick, ref } = Vue;
+
+const URL_P = new URLSearchParams(location.search);
+if (URL_P.get('api')) try { localStorage.setItem('icomfort_api', URL_P.get('api')); } catch {}
+const API_TABAN = (() => {
+  let kayitli = null; try { kayitli = localStorage.getItem('icomfort_api'); } catch {}
+  if (window.ICOMFORT_API) return window.ICOMFORT_API;
+  if (kayitli) return kayitli;
+  if (location.port === '8080') return '/api/v1';
+  return 'http://localhost:8080/api/v1';
+})();
+const DEMO_ZORLA = URL_P.has('demo');
 
 const HAT_RENK = { '34': '#d62839', '14M': '#1c64c8', '12': '#16955a', 'T4': '#7a3fa5' };
 const hatRenk = (k) => HAT_RENK[k] || '#444';
@@ -94,43 +113,123 @@ const demoApi = (() => {
     return Object.entries(saatler).map(([s, v]) => ({ saat: +s, ort_oran: Math.round((v.t / v.n) * 10) / 10, p90_oran: v.p })).sort((a, b) => a.saat - b.saat);
   }
 
-  const hata = (mesaj, durum = 400) => Object.assign(new Error(mesaj), { durum });
+  // Canlı araç konumu (/live/vehicles) karşılığı: her hattın 15 dakikada bir
+  // kalkan araçlarını güzergâh üzerinde zamana göre ilerletir.
+  function araclar(hatKodu) {
+    const simdi = Date.now(), sonuc = [];
+    for (const ht of hatlar) {
+      if (hatKodu && ht.hat_kodu !== hatKodu) continue;
+      for (const yon of ['G', 'D']) {
+        const g = ht.guzergah[yon], sure = g.varis_dk.at(-1);
+        const son = durak[g.duraklar.at(-1)];
+        for (let k = Math.floor(simdi / 900e3) * 900e3; k > simdi - sure * 60e3; k -= 900e3) {
+          const yerel = new Date(k + IST_OFSET);
+          if (yerel.getUTCHours() < 6) continue;                          // seferler 06:00'da başlar
+          const gecen = (simdi - k) / 60e3;
+          const i = Math.max(g.varis_dk.findIndex((v) => v > gecen) - 1, 0);
+          const a = durak[g.duraklar[i]], b = durak[g.duraklar[i + 1]] || a;
+          const t = (gecen - g.varis_dk[i]) / ((g.varis_dk[i + 1] ?? g.varis_dk[i] + 1) - g.varis_dk[i]);
+          sonuc.push({
+            kapino: `D${ht.hat_id}${yon === 'G' ? 1 : 2}${String((k / 900e3) % 100).padStart(2, '0')}`,
+            hat_kodu: ht.hat_kodu, hat_adi: ht.hat_adi, yon: (son?.durak_adi || '').toLocaleUpperCase('tr'),
+            enlem: +(a.enlem + (b.enlem - a.enlem) * t).toFixed(6), boylam: +(a.boylam + (b.boylam - a.boylam) * t).toFixed(6),
+            yakin_durak_kodu: (t < 0.5 ? a : b).durak_kodu, olcum_zamani: new Date(simdi).toISOString(),
+          });
+        }
+      }
+    }
+    return sonuc;
+  }
 
+  const hata = (mesaj, durum = 400) => Object.assign(new Error(mesaj), { durum });
+  const plaka = (id) => `34 HO ${String(1000 + (id % 9000)).padStart(4, '0')}`;
+  // openapi: Durak.hatlar virgülle ayrılmış metindir ('12, 14M, 34')
+  const durakYaniti = (d) => ({ durak_id: d.durak_id, durak_kodu: d.durak_kodu, durak_adi: d.durak_adi, enlem: d.enlem, boylam: d.boylam,
+    ilce_adi: d.ilce_adi, hatlar: (d.hatlar || []).join(', ') });
+
+  // Yollar ve yanıt şekilleri gateway/openapi.yaml ile birebir aynıdır.
+  // "ÖNERİLEN" işaretli uçlar sözleşmeye eklenmesi istenen uçlardır.
   async function istek(yontem, yol, govde, kullanici) {
     const [p, qs] = yol.split('?'); const q = new URLSearchParams(qs || ''); let m;
-    if (p === '/duraklar') { const s = (q.get('q') || '').toLocaleLowerCase('tr'); return duraklar.filter((d) => d.durak_adi.toLocaleLowerCase('tr').includes(s)); }
-    if (p === '/hatlar') return hatlar;
-    if ((m = p.match(/^\/duraklar\/(\d+)\/alternatifler$/))) return alternatifler(+m[1], q.get('hat') ? +q.get('hat') : null, +(q.get('pencere') || 60));
-    if ((m = p.match(/^\/duraklar\/(\d+)\/profil$/))) return profilGetir(+m[1], q.get('hat') ? +q.get('hat') : null, q.get('gun'));
-    if ((m = p.match(/^\/duraklar\/(\d+)\/hava$/))) return havaBul(durak[+m[1]]?.ilce_id, Date.now());
-    if (p === '/auth/giris') {
+    if (p === '/health') return { durum: 'ayakta', veritabani: true, grpc: false };
+    if (p === '/stops') {
+      if (q.get('lat') && q.get('lng')) {
+        const lat = +q.get('lat'), lng = +q.get('lng'), r = +(q.get('r') || 1);
+        const km = (d) => 6371 * 2 * Math.asin(Math.sqrt(Math.sin(((d.enlem - lat) * Math.PI) / 360) ** 2 +
+          Math.cos((lat * Math.PI) / 180) * Math.cos((d.enlem * Math.PI) / 180) * Math.sin(((d.boylam - lng) * Math.PI) / 360) ** 2));
+        return duraklar.map((d) => ({ ...durakYaniti(d), mesafe_km: Math.round(km(d) * 100) / 100 })).filter((d) => d.mesafe_km <= r).sort((a, b) => a.mesafe_km - b.mesafe_km);
+      }
+      // ÖNERİLEN: lat/lng olmadan tüm duraklar, q ile isim araması
+      const s = (q.get('q') || '').toLocaleLowerCase('tr');
+      return duraklar.filter((d) => d.durak_adi.toLocaleLowerCase('tr').includes(s)).map(durakYaniti);
+    }
+    if ((m = p.match(/^\/stops\/(\d+)\/arrivals$/))) {
+      return alternatifler(+m[1], null, 60).slice(0, 20).map((r) => ({ sefer_id: r.sefer_id, hat_kodu: r.hat_kodu, yon: r.yon, plaka: plaka(r.sefer_id),
+        varis_zamani: r.varis_zamani, tahmini_oran: r.tahmini_oran, seviye: r.seviye }));
+    }
+    if ((m = p.match(/^\/stops\/(\d+)\/profile$/))) return profilGetir(+m[1], hatKod(q.get('hat_kodu'))?.hat_id ?? null, q.get('gun'));   // ÖNERİLEN
+    if ((m = p.match(/^\/stops\/(\d+)\/weather$/))) return havaBul(durak[+m[1]]?.ilce_id, Date.now());                                // ÖNERİLEN
+    if (p === '/lines') return hatlar.map(({ hat_id, hat_kodu, hat_adi }) => ({ hat_id, hat_kodu, hat_adi }));
+    if ((m = p.match(/^\/lines\/([^/]+)\/route$/))) {
+      const ht = hatKod(decodeURIComponent(m[1])); if (!ht) return [];
+      const g = ht.guzergah[q.get('yon') || 'G'];
+      return g.duraklar.map((id, i) => ({ sira_no: i + 1, durak_id: id, durak_adi: durak[id].durak_adi, enlem: durak[id].enlem, boylam: durak[id].boylam, ort_varis_dk: g.varis_dk[i] }));
+    }
+    if ((m = p.match(/^\/lines\/([^/]+)\/alternatives$/))) {
+      const ht = hatKod(decodeURIComponent(m[1])); if (!ht) throw hata('Hat bulunamadı', 404);
+      if (!q.get('stop_id')) throw hata('stop_id zorunlu');
+      return alternatifler(+q.get('stop_id'), ht.hat_id, +(q.get('pencere_dk') || 45));
+    }
+    if (p === '/live/vehicles') return araclar(q.get('hat_kodu'));
+    if (p === '/auth/login') {
       const hs = hesaplar[(govde.eposta || '').toLowerCase()];
       if (!hs || hs.sifre !== govde.sifre) throw hata('E-posta veya şifre hatalı', 401);
       const { sifre, ...k } = hs; return { token: 'demo-' + k.kullanici_id, kullanici: k };
     }
-    if (p === '/favoriler') {
-      if (!kullanici) throw hata('Giriş yapmanız gerekiyor', 401);
+    if (p === '/auth/register') {
+      const e = (govde.eposta || '').toLowerCase();
+      if (!govde.ad_soyad || !e || !govde.sifre) throw hata('ad_soyad, eposta ve sifre zorunlu');
+      if ((govde.sifre || '').length < 8) throw hata('Şifre en az 8 karakter olmalı');
+      if (govde.telefon && !/^05[0-9]{9}$/.test(govde.telefon)) throw hata('Telefon 05XXXXXXXXX biçiminde olmalı');
+      if (hesaplar[e]) throw hata('Bu e-posta zaten kayıtlı', 409);
+      hesaplar[e] = { sifre: govde.sifre, kullanici_id: Object.keys(hesaplar).length + 1, ad_soyad: govde.ad_soyad, rol: 'yolcu' };
+      return null;
+    }
+    if (p === '/favorites') {
+      if (!kullanici) throw hata('Jeton gerekli', 401);
       if (yontem === 'GET') return favoriler.filter((f) => f.kullanici_id === kullanici.kullanici_id);   // RLS karşılığı
       if (favoriler.some((f) => f.kullanici_id === kullanici.kullanici_id && f.durak_id === govde.durak_id && (f.hat_id ?? null) === (govde.hat_id ?? null)))
-        throw hata('duplicate key value violates unique constraint "uq_favori"');
+        throw hata('duplicate key value violates unique constraint "uq_favori"', 409);
       const ht = hatlar.find((x) => x.hat_id === govde.hat_id);
       const f = { favori_id: favSayac++, kullanici_id: kullanici.kullanici_id, etiket: govde.etiket || null, ...pick(durak[govde.durak_id]), hat_id: govde.hat_id ?? null, hat_kodu: ht?.hat_kodu ?? null };
       favoriler.push(f); return { favori_id: f.favori_id };
     }
-    if ((m = p.match(/^\/favoriler\/(\d+)$/))) {
-      const i = favoriler.findIndex((f) => f.favori_id === +m[1] && f.kullanici_id === kullanici?.kullanici_id);
+    if ((m = p.match(/^\/favorites\/(\d+)$/))) {
+      if (!kullanici) throw hata('Jeton gerekli', 401);
+      const i = favoriler.findIndex((f) => f.favori_id === +m[1] && f.kullanici_id === kullanici.kullanici_id);
       if (i >= 0) favoriler.splice(i, 1); return null;
     }
-    if (p === '/analiz/hava') return D.havaEtki || [];
-    if (p === '/analiz/hat-performans') return D.hatPerformans || [];
-    if (p === '/yonetim/kullanicilar') {
-      if (!kullanici || !['operator', 'admin'].includes(kullanici.rol)) throw hata('Bu işlem için yetkiniz yok', 403);
+    if (p === '/analytics/weather') return D.havaEtki || [];                    // ÖNERİLEN
+    if (p === '/analytics/line-performance') return D.hatPerformans || [];      // ÖNERİLEN
+    if (p === '/admin/users') {                                                 // ÖNERİLEN
+      if (!kullanici) throw hata('Jeton gerekli', 401);
+      if (!['operator', 'admin'].includes(kullanici.rol)) throw hata('Bu işlem için yetkiniz yok', 403);
       return D.kullanicilar || [];
     }
     throw hata('Bulunamadı', 404);
   }
   return { istek, uretim: D.uretim };
 })();
+
+// Sözleşmede henüz olmayan uçlar canlı modda 404 dönebilir; arayüz bunları
+// "gateway'de henüz yok" diye gösterir, çökmez.
+const YOK = 'Bu uç gateway\'de henüz yok (sözleşmeye eklenmesi önerildi).';
+const yokMu = (e) => e?.durum === 404;
+
+// openapi yanıtlarını arayüzün iç biçimine çevirir
+const durakNormal = (d) => ({ ...d, enlem: +d.enlem, boylam: +d.boylam,
+  hatlar: Array.isArray(d.hatlar) ? d.hatlar : String(d.hatlar || '').split(',').map((x) => x.trim()).filter(Boolean) });
+const guzergahNormal = (rota) => ({ duraklar: rota.map((r) => r.durak_id), varis_dk: rota.map((r) => r.ort_varis_dk ?? 0) });
 
 // ---------------------------------------------------------------------
 // Uygulama
@@ -144,25 +243,31 @@ const Uygulama = {
       profil: [], gun: istGunTipi(Date.now()) ? 'hafta_sonu' : 'hafta_ici', hava: null,
       token: null, kullanici: null, favoriler: [],
       giris: { acik: false, eposta: '', sifre: '', hata: '' },
-      analiz: { hava: [], perf: [] }, kullanicilar: [], yonetimHata: '',
+      analiz: { hava: [], perf: [], hata: '' }, kullanicilar: [], yonetimHata: '',
+      profilYok: false, araclar: [], kayit: false,
     });
     if (!['yolculuk', 'analiz', 'yonetim'].includes(s.sekme)) s.sekme = 'yolculuk';
 
     async function api(yontem, yol, govde) {
       if (s.mod === 'demo') return demoApi.istek(yontem, yol, govde, s.kullanici);
-      const r = await fetch('/api' + yol, {
-        method: yontem,
-        headers: { 'Content-Type': 'application/json', ...(s.token ? { Authorization: 'Bearer ' + s.token } : {}) },
-        body: govde ? JSON.stringify(govde) : undefined,
-      });
-      if (r.status === 204) return null;
+      let r;
+      try {
+        r = await fetch(API_TABAN + yol, {
+          method: yontem,
+          headers: { 'Content-Type': 'application/json', ...(s.token ? { Authorization: 'Bearer ' + s.token } : {}) },
+          body: govde ? JSON.stringify(govde) : undefined,
+        });
+      } catch { throw Object.assign(new Error('Gateway\'e ulaşılamadı'), { durum: 0 }); }
+      if (r.status === 204 || r.status === 201 && r.headers.get('content-length') === '0') return null;
       const j = await r.json().catch(() => null);
+      if (r.status === 429) throw Object.assign(new Error(j?.hata || 'Çok fazla istek, biraz bekleyin'), { durum: 429 });
       if (!r.ok) throw Object.assign(new Error(j?.hata || 'İstek başarısız'), { durum: r.status });
       return j;
     }
 
     const durak = computed(() => s.duraklar.find((d) => d.durak_id === s.durakId));
     const hatByKod = computed(() => Object.fromEntries(s.hatlar.map((x) => [x.hat_kodu, x])));
+    const secHat = computed(() => s.hatlar.find((x) => x.hat_id === s.hatId) || null);
     const durakAd = (id) => s.duraklar.find((d) => d.durak_id === id)?.durak_adi || '';
     const hedef = (kod, yon) => { const g = hatByKod.value[kod]?.guzergah?.[yon]; return g ? durakAd(g.duraklar[g.duraklar.length - 1]) : ''; };
     const eslesen = computed(() => {
@@ -171,22 +276,35 @@ const Uygulama = {
     });
     const favMi = computed(() => s.favoriler.find((f) => f.durak_id === s.durakId && (f.hat_id ?? null) === (s.hatId ?? null)));
 
+    // Hat seçiliyse /lines/{kod}/alternatives (öneri + konfor puanı),
+    // "Tüm hatlar" seçiliyse /stops/{id}/arrivals (yaklaşan seferler) kullanılır.
+    async function seferleriGetir() {
+      const kod = secHat.value?.hat_kodu;
+      if (kod) {
+        const r = await api('GET', `/lines/${encodeURIComponent(kod)}/alternatives?stop_id=${s.durakId}&pencere_dk=60`);
+        return r.map((x) => ({ ...x, tahmini_oran: sayi(x.tahmini_oran), konfor_puani: sayi(x.konfor_puani) }));
+      }
+      const r = await api('GET', `/stops/${s.durakId}/arrivals`);
+      const simdi = Date.now();
+      return r.map((x) => ({ ...x, tahmini_oran: sayi(x.tahmini_oran), ayni_hat: true, onerilen: false, konfor_puani: null,
+        bekleme_dk: Math.max(Math.ceil((new Date(x.varis_zamani) - simdi) / 60e3), 0) }));
+    }
+    const profilYolu = () => `/stops/${s.durakId}/profile?gun=${s.gun}${secHat.value ? '&hat_kodu=' + encodeURIComponent(secHat.value.hat_kodu) : ''}`;
+    async function profilYukle() {
+      try { s.profil = await api('GET', profilYolu()); s.profilYok = false; }
+      catch (e) { s.profil = []; s.profilYok = yokMu(e); }
+    }
     async function seferleriYukle() {
       if (!s.durakId) return;
       s.yukleniyor = true; s.hata = '';
       try {
-        const qs = `?pencere=60${s.hatId ? '&hat=' + s.hatId : ''}`;
-        const [sf, pr, hv] = await Promise.all([
-          api('GET', `/duraklar/${s.durakId}/alternatifler${qs}`),
-          api('GET', `/duraklar/${s.durakId}/profil?gun=${s.gun}${s.hatId ? '&hat=' + s.hatId : ''}`),
-          api('GET', `/duraklar/${s.durakId}/hava`).catch(() => null),
+        const [sf, , hv] = await Promise.all([
+          seferleriGetir(),
+          profilYukle(),
+          api('GET', `/stops/${s.durakId}/weather`).catch(() => null),
         ]);
-        s.seferler = sf.map((r) => ({ ...r, tahmini_oran: sayi(r.tahmini_oran), konfor_puani: sayi(r.konfor_puani) }));
-        s.profil = pr; s.hava = hv;
-      } catch (e) { s.hata = e.message; } finally { s.yukleniyor = false; }
-    }
-    async function profilYukle() {
-      s.profil = await api('GET', `/duraklar/${s.durakId}/profil?gun=${s.gun}${s.hatId ? '&hat=' + s.hatId : ''}`);
+        s.seferler = sf; s.hava = hv;
+      } catch (e) { s.seferler = []; s.hata = e.message; } finally { s.yukleniyor = false; }
     }
     function durakSec(id, hatId = null) {
       s.durakId = id; s.hatId = hatId; s.q = ''; s.listeAcik = false;
@@ -198,30 +316,37 @@ const Uygulama = {
     async function favoriDegistir() {
       if (!s.kullanici) { s.giris.acik = true; return; }
       try {
-        if (favMi.value) await api('DELETE', `/favoriler/${favMi.value.favori_id}`);
-        else await api('POST', '/favoriler', { durak_id: s.durakId, hat_id: s.hatId });
-        s.favoriler = await api('GET', '/favoriler');
+        if (favMi.value) await api('DELETE', `/favorites/${favMi.value.favori_id}`);
+        else await api('POST', '/favorites', { durak_id: s.durakId, hat_id: s.hatId });
+        s.favoriler = await api('GET', '/favorites');
       } catch (e) { s.hata = e.message; }
     }
     async function girisYap(ev) {
       ev?.preventDefault(); s.giris.hata = '';
       try {
-        const r = await api('POST', '/auth/giris', { eposta: s.giris.eposta, sifre: s.giris.sifre });
+        if (s.kayit) {
+          await api('POST', '/auth/register', { ad_soyad: s.giris.ad_soyad, eposta: s.giris.eposta, sifre: s.giris.sifre, ...(s.giris.telefon ? { telefon: s.giris.telefon } : {}) });
+          s.kayit = false;
+        }
+        const r = await api('POST', '/auth/login', { eposta: s.giris.eposta, sifre: s.giris.sifre });
         s.token = r.token; s.kullanici = r.kullanici; s.giris.acik = false; s.giris.sifre = '';
-        s.favoriler = await api('GET', '/favoriler');
+        s.favoriler = await api('GET', '/favorites').catch(() => []);
         if (s.sekme === 'yonetim') yonetimYukle();
       } catch (e) { s.giris.hata = e.message; }
     }
     function cikis() { s.token = null; s.kullanici = null; s.favoriler = []; s.kullanicilar = []; }
 
     async function analizYukle() {
-      const [hv, pf] = await Promise.all([api('GET', '/analiz/hava'), api('GET', '/analiz/hat-performans?gun=14')]);
-      s.analiz.hava = hv.map((r) => ({ ...r, ort_doluluk: sayi(r.ort_doluluk), genel_ortalamaya_orani: sayi(r.genel_ortalamaya_orani), olcum_sayisi: sayi(r.olcum_sayisi) }));
-      s.analiz.perf = pf;
+      s.analiz.hata = '';
+      try {
+        const [hv, pf] = await Promise.all([api('GET', '/analytics/weather'), api('GET', '/analytics/line-performance?gun=14')]);
+        s.analiz.hava = hv.map((r) => ({ ...r, ort_doluluk: sayi(r.ort_doluluk), genel_ortalamaya_orani: sayi(r.genel_ortalamaya_orani), olcum_sayisi: sayi(r.olcum_sayisi) }));
+        s.analiz.perf = pf.map((r) => ({ ...r, ort_doluluk: sayi(r.ort_doluluk) }));
+      } catch (e) { s.analiz.hata = yokMu(e) ? YOK : e.message; }
     }
     async function yonetimYukle() {
       s.yonetimHata = '';
-      try { s.kullanicilar = await api('GET', '/yonetim/kullanicilar'); } catch (e) { s.kullanicilar = []; s.yonetimHata = e.message; }
+      try { s.kullanicilar = await api('GET', '/admin/users'); } catch (e) { s.kullanicilar = []; s.yonetimHata = yokMu(e) ? YOK : e.message; }
     }
     function sekmeSec(t) {
       s.sekme = t; try { history.replaceState(null, '', '#' + t); } catch {}
@@ -237,11 +362,14 @@ const Uygulama = {
       const koyu = document.documentElement.dataset.theme === 'dark' ||
         (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
       harita = L.map(haritaEl.value, { zoomControl: true, attributionControl: true }).setView([41.02, 28.99], 12);
-      L.tileLayer(`https://{s}.basemaps.cartocdn.com/${koyu ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`, {
-        maxZoom: 18, attribution: '&copy; OpenStreetMap, &copy; CARTO',
+      // CARTO karoları artık API anahtarı istiyor; OpenStreetMap karoları kullanılıyor,
+      // koyu temada CSS filtresiyle karartılıyor (.koyu-karo)
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '&copy; OpenStreetMap katkıcıları', className: koyu ? 'koyu-karo' : 'acik-karo',
       }).addTo(harita);
       for (const ht of s.hatlar) {
-        const yol = ht.guzergah.G.duraklar.map((id) => { const d = s.duraklar.find((x) => x.durak_id === id); return [d.enlem, d.boylam]; });
+        const yol = ht.yol || [];
+        if (yol.length < 2) continue;
         L.polyline(yol, { color: '#fff', weight: 10, opacity: 0.9 }).addTo(harita);
         cizgiler[ht.hat_id] = L.polyline(yol, { color: hatRenk(ht.hat_kodu), weight: 6, opacity: 0.95, lineJoin: 'round' }).addTo(harita);
       }
@@ -251,12 +379,38 @@ const Uygulama = {
         m.bindTooltip(d.durak_adi, { className: 'stoplabel', direction: 'right', offset: [8, 0] });
         isaretler[d.durak_id] = m;
       }
-      harita.fitBounds(L.latLngBounds(s.duraklar.map((d) => [d.enlem, d.boylam])).pad(0.08));
-      haritaGuncelle();
+      if (s.duraklar.length) harita.fitBounds(L.latLngBounds(s.duraklar.map((d) => [d.enlem, d.boylam])).pad(0.08));
+      aracKatmani = L.layerGroup().addTo(harita);
+      haritaGuncelle(); araclariCiz();
     }
+
+    // -------------------- Canlı araçlar (/live/vehicles) --------------------
+    let aracKatmani = null;
+    // İETT hat kodları bizim kodun sonuna harf eklenmiş hali olabilir (34 → 34G)
+    const hatinAraci = (aracKodu, kod) => aracKodu === kod || (aracKodu?.startsWith(kod) && /^[A-ZÇĞİÖŞÜ]$/.test(aracKodu.slice(kod.length)));
+    async function araclariYukle() {
+      try { s.araclar = await api('GET', '/live/vehicles'); } catch { s.araclar = []; }
+      araclariCiz();
+    }
+    function araclariCiz() {
+      if (!aracKatmani) return;
+      aracKatmani.clearLayers();
+      const kod = secHat.value?.hat_kodu;
+      for (const a of s.araclar) {
+        const bizim = s.hatlar.find((x) => hatinAraci(a.hat_kodu, x.hat_kodu));
+        const soluk = kod && !hatinAraci(a.hat_kodu, kod);
+        const ikon = L.divIcon({ className: 'bus', iconSize: null,
+          html: `<span style="background:${bizim ? hatRenk(bizim.hat_kodu) : '#444'};opacity:${soluk ? 0.3 : 1}">${a.hat_kodu}</span>` });
+        L.marker([+a.enlem, +a.boylam], { icon: ikon, keyboard: false, zIndexOffset: soluk ? -100 : 100 })
+          .bindTooltip(`${a.hat_kodu} → ${a.yon} · ${a.kapino} · ${saatYaz(a.olcum_zamani)}`, { className: 'stoplabel', direction: 'top', offset: [0, -10] })
+          .addTo(aracKatmani);
+      }
+    }
+
     function haritaGuncelle() {
       if (!harita) return;
       const secHat = s.hatlar.find((x) => x.hat_id === s.hatId);
+      araclariCiz();
       for (const [id, c] of Object.entries(cizgiler)) c.setStyle({ opacity: !secHat || +id === secHat.hat_id ? 0.95 : 0.22 });
       for (const [id, m] of Object.entries(isaretler)) {
         const sec = +id === s.durakId;
@@ -268,18 +422,40 @@ const Uygulama = {
     }
     watch(() => [s.durakId, s.hatId], haritaGuncelle);
 
+    async function duraklariGetir() {
+      try { return (await api('GET', '/stops')).map(durakNormal); }
+      catch (e) {
+        // Sözleşmedeki hâli lat/lng zorunlu tutuyor: İstanbul merkezli geniş yarıçapla iste
+        if (e.durum !== 400) throw e;
+        return (await api('GET', '/stops?lat=41.02&lng=29.0&r=60')).map(durakNormal);
+      }
+    }
+    async function hatlariGetir() {
+      const hatlar = await api('GET', '/lines');
+      return Promise.all(hatlar.map(async (ht) => {
+        const k = encodeURIComponent(ht.hat_kodu);
+        const [g, d] = await Promise.all([api('GET', `/lines/${k}/route?yon=G`), api('GET', `/lines/${k}/route?yon=D`).catch(() => [])]);
+        return { ...ht, guzergah: { G: guzergahNormal(g), D: guzergahNormal(d) }, yol: g.map((r) => [+r.enlem, +r.boylam]) };
+      }));
+    }
+
     onMounted(async () => {
-      try {
-        const r = await fetch('/api/saglik', { signal: AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined });
-        const j = await r.json(); s.mod = j?.durum === 'ok' ? 'canli' : 'demo';
-      } catch { s.mod = 'demo'; }
-      [s.duraklar, s.hatlar] = await Promise.all([api('GET', '/duraklar'), api('GET', '/hatlar')]);
+      if (DEMO_ZORLA) s.mod = 'demo';
+      else {
+        try {
+          const r = await fetch(API_TABAN + '/health', { signal: AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined });
+          const j = await r.json(); s.mod = j?.durum === 'ayakta' ? 'canli' : 'demo';
+        } catch { s.mod = 'demo'; }
+      }
+      try { [s.duraklar, s.hatlar] = await Promise.all([duraklariGetir(), hatlariGetir()]); }
+      catch (e) { s.hata = 'Duraklar yüklenemedi: ' + e.message; }
       const baslangic = s.duraklar.find((d) => d.durak_adi === 'Söğütlüçeşme') || s.duraklar[0];
       const hat34 = s.hatlar.find((x) => x.hat_kodu === '34');
-      durakSec(baslangic.durak_id, hat34?.hat_id ?? null);
+      if (baslangic) durakSec(baslangic.durak_id, baslangic.hatlar.includes('34') ? hat34?.hat_id ?? null : null);
       if (s.sekme !== 'yolculuk') sekmeSec(s.sekme);
-      await nextTick(); haritaKur();
+      await nextTick(); haritaKur(); araclariYukle();
       setInterval(() => { if (s.sekme === 'yolculuk') seferleriYukle(); }, 60e3);
+      setInterval(() => { if (s.sekme === 'yolculuk') araclariYukle(); }, 20e3);
       addEventListener('hashchange', () => { const t = location.hash.slice(1); if (['yolculuk', 'analiz', 'yonetim'].includes(t) && t !== s.sekme) sekmeSec(t); });
     });
 
@@ -287,8 +463,14 @@ const Uygulama = {
     const rozet = (kod) => h('span', { class: 'badge', style: { background: hatRenk(kod) } }, kod);
     const adim = (n, metin, ek) => h('div', { class: 'step' }, [h('b', n), metin, ek]);
 
+    // Doluluk yüzdedir ve kapasite aşımında 100'ü geçebilir (d_oran: 0–150)
+    const oranYaz = (o) => `%${Math.round(o)}${o > 100 ? ' (kapasite aşımı)' : ''}`;
+
     function oneriKarti() {
       const r = s.seferler; if (!r.length) return null;
+      if (!secHat.value) return h('div', { class: 'advice none' }, [h('div', { class: 'big' }, '?'),
+        h('strong', 'Öneri için bineceğiniz hattı seçin'),
+        h('span', 'Aşağıda duraktan geçen tüm hatların yaklaşan seferleri ve tahmini dolulukları var.')]);
       const en = r.find((x) => x.onerilen);
       const ilk = r.find((x) => x.ayni_hat) || r[0];
       if (!en || en.tahmini_oran == null) return h('div', { class: 'advice none' }, [h('div', { class: 'big' }, '—'), h('strong', 'Tahmin için yeterli veri yok')]);
@@ -297,11 +479,11 @@ const Uygulama = {
       return h('div', { class: 'advice', role: 'status' }, [
         h('div', { class: 'big mono' }, en.bekleme_dk + "'"),
         h('strong', ayni
-          ? `İlk gelen ${en.hat_kodu} seferine bin — ${en.seviye.toLocaleLowerCase('tr')} (%${Math.round(en.tahmini_oran)})`
+          ? `İlk gelen ${en.hat_kodu} seferine bin — ${(en.seviye || seviye(en.tahmini_oran)).toLocaleLowerCase('tr')} (${oranYaz(en.tahmini_oran)})`
           : `${en.bekleme_dk} dk bekle, ${saatYaz(en.varis_zamani)}'deki ${en.hat_kodu} seferine bin`),
         h('span', ayni
           ? `Önümüzdeki 60 dakikada bundan daha rahat bir seçenek görünmüyor.`
-          : `İlk gelen ${ilk.hat_kodu} (${saatYaz(ilk.varis_zamani)}) %${Math.round(ilk.tahmini_oran)} dolu; önerilen sefer %${Math.round(en.tahmini_oran)}${fark > 0 ? ` — ${fark} puan daha rahat` : ''}${en.ayni_hat ? '' : ' (farklı hat, aynı yöne bakın)'}.`),
+          : `İlk gelen ${ilk.hat_kodu} (${saatYaz(ilk.varis_zamani)}) ${oranYaz(ilk.tahmini_oran)} dolu; önerilen sefer ${oranYaz(en.tahmini_oran)}${fark > 0 ? ` — ${fark} puan daha rahat` : ''}${en.ayni_hat ? '' : ' (farklı hat, aynı yöne bakın)'}.`),
       ]);
     }
 
@@ -315,12 +497,14 @@ const Uygulama = {
           rozet(r.hat_kodu),
           h('div', { class: 'dest' }, [
             '→ ' + hedef(r.hat_kodu, r.yon), r.onerilen ? h('span', { class: 'tag' }, 'ÖNERİ') : null,
-            h('small', `${r.ayni_hat ? 'Beklediğiniz hat' : 'Alternatif hat'} · konfor ${r.konfor_puani ?? '–'}`),
+            h('small', secHat.value
+              ? `${r.ayni_hat ? 'Beklediğiniz hat' : 'Alternatif hat'} · konfor ${r.konfor_puani ?? '–'}`
+              : [r.plaka, r.yon === 'G' ? 'gidiş' : 'dönüş'].filter(Boolean).join(' · ')),
           ]),
           h('div', { class: 'eta mono' }, [saatYaz(r.varis_zamani), h('small', r.bekleme_dk === 0 ? 'şimdi' : `${r.bekleme_dk} dk`)]),
-          h('div', { class: 'meter' }, [
+          h('div', { class: ['meter', r.tahmini_oran > 100 && 'over'] }, [
             h('i', [h('b', { style: { width: Math.min(r.tahmini_oran ?? 0, 100) + '%', background: SEVIYE_RENK[sv] } })]),
-            h('em', r.tahmini_oran == null ? 'Veri yok' : `%${Math.round(r.tahmini_oran)} · ${sv}`),
+            h('em', r.tahmini_oran == null ? 'Veri yok' : `${oranYaz(r.tahmini_oran)} · ${sv}`),
           ]),
         ]);
       }));
@@ -343,7 +527,7 @@ const Uygulama = {
         tepe ? h('p', { style: { fontSize: '14px', margin: '10px 0 0' } }, [
           'En yoğun ', h('b', `${String(tepe.saat).padStart(2, '0')}:00 (%${Math.round(tepe.ort_oran)})`),
           ', en sakin ', h('b', `${String(dip.saat).padStart(2, '0')}:00 (%${Math.round(dip.ort_oran)})`), '.',
-        ]) : h('p', { class: 'empty' }, 'Bu seçim için geçmiş veri yok.'),
+        ]) : h('p', { class: 'empty' }, s.profilYok ? YOK : 'Bu seçim için geçmiş veri yok.'),
         h('div', { class: 'legend' }, ['Boş', 'Rahat', 'Kalabalık', 'Çok Kalabalık'].map((k) => h('span', { style: { '--c': SEVIYE_RENK[k] } }, k))),
       ]);
     }
@@ -368,7 +552,7 @@ const Uygulama = {
           d ? h('div', { class: 'stopcard' }, [
             h('div', { class: 'stophead' }, [
               h('div', { style: { flex: 1 } }, [h('h2', d.durak_adi),
-                h('p', [d.ilce_adi, s.hava ? ` · ${Math.round(s.hava.sicaklik_c)}°C ${s.hava.aciklama.toLocaleLowerCase('tr')}` : '', ` · ${d.durak_kodu}`])]),
+                h('p', [d.ilce_adi ? d.ilce_adi + ' · ' : '', s.hava ? `${Math.round(s.hava.sicaklik_c)}°C ${(s.hava.aciklama || '').toLocaleLowerCase('tr')} · ` : '', d.durak_kodu])]),
               h('button', { class: 'star', 'aria-pressed': String(!!favMi.value), title: s.kullanici ? 'Favorilere ekle/çıkar' : 'Favori için giriş yapın', onClick: favoriDegistir }, favMi.value ? '★' : '☆'),
             ]),
             h('div', { class: 'chips', role: 'group', 'aria-label': 'Bineceğiniz hat' }, [
@@ -396,9 +580,10 @@ const Uygulama = {
       const maks = Math.max(...hv.map((r) => r.ort_doluluk), 1);
       const hatlar = [...new Set(s.analiz.perf.map((r) => r.hat_kodu))];
       const yuzde = yag ? Math.round((yag.genel_ortalamaya_orani - 1) * 100) : null;
+      if (s.analiz.hata) return h('main', { class: 'page' }, [h('h1', 'Doluluk analizi'), h('div', { class: 'empty' }, s.analiz.hata)]);
       return h('main', { class: 'page' }, [
         h('h1', yuzde != null ? `Yağmurlu saatlerde araçlar ortalamanın %${yuzde} üstünde dolu` : 'Doluluk analizi'),
-        h('p', { class: 'lead' }, 'Geçmiş yolcu sayımları ile saatlik hava durumu eşleştirildi. Tahmin modeli bu farkı katsayı olarak kullanır. Veriler salt okunur analist rolüyle okunur.'),
+        h('p', { class: 'lead' }, 'Geçmiş yolcu sayımları ile saatlik hava durumu eşleştirildi. Tahmin modeli bu farkı katsayı olarak kullanır. Veriler salt okunur görünümlerden (kişisel veri içermez) gelir.'),
         h('div', { class: 'grid2' }, [
           h('section', { class: 'card' }, [
             h('h3', 'Hava durumuna göre ortalama doluluk'),
@@ -435,26 +620,27 @@ const Uygulama = {
         h('button', { class: 'btn', onClick: () => { s.giris.acik = true; } }, k ? 'Başka hesapla giriş' : 'Giriş yap'),
       ])]);
       const matris = [
-        ['rol_uygulama', 'Durak/hat/sefer okuma, kendi favorileri (RLS), giriş fonksiyonları', 'e-posta, telefon, şifre hash'],
-        ['rol_operator', 'Hat, durak, araç, sefer yönetimi; sayım ve sefer planlama prosedürleri', 'Ham kullanıcı tablosu'],
-        ['rol_ml_servis', 'Eğitim verisi okuma, tahmin ve hava verisi yazma', 'Tüm kullanıcı verisi'],
-        ['rol_analist', 'Rapor view\'ları, maskeli kullanıcı listesi (salt okunur)', 'Her türlü yazma, ham tablolar'],
-        ['rol_admin', 'Tüm nesneler, maskesiz görünüm', '—'],
+        ['rol_uygulama', 'uygulama_rolu', 'Durak/hat/sefer okuma, kendi favorileri (RLS), giriş fonksiyonları', 'e-posta, telefon, şifre hash'],
+        ['rol_analist', 'analist_rolu', 'Rapor view\'ları, maskeli kullanıcı listesi (salt okunur)', 'Her türlü yazma, ham tablolar'],
+        ['rol_admin', 'yonetici', 'Tüm nesneler, maskesiz görünüm', '—'],
+        ['rol_operator', '', 'Hat, durak, araç, sefer yönetimi; sayım ve sefer planlama prosedürleri', 'Ham kullanıcı tablosu'],
+        ['rol_ml_servis', '', 'Eğitim verisi okuma, tahmin ve hava verisi yazma', 'Tüm kullanıcı verisi'],
       ];
       return h('main', { class: 'page' }, [
         h('h1', 'Kullanıcılar ve yetkiler'),
         h('p', { class: 'lead' }, 'Kişisel veriler v_kullanici_maskeli view\'ından gelir: yönetici dışındaki her rol adı, e-postayı ve telefonu maskeli görür. Şifre hash\'i hiçbir view\'da yoktur.'),
         h('div', { class: 'grid1' }, [
-          h('section', { class: 'card' }, [h('h3', 'Kayıtlı kullanıcılar'), h('p', { class: 'note' }, 'Bu bağlantı analist rolüyle açıldığı için maskeli.'),
+          h('section', { class: 'card' }, [h('h3', 'Kayıtlı kullanıcılar'), h('p', { class: 'note' }, 'Gateway veritabanına admin olmayan uygulama rolüyle bağlandığı için yönetici girişinde bile maskeli gelir.'),
             s.yonetimHata ? h('p', { class: 'err' }, s.yonetimHata) :
             h('div', { class: 'scroll' }, h('table', { class: 'stack' }, [
               h('thead', h('tr', ['#', 'Ad soyad', 'E-posta', 'Telefon', 'Rol'].map((t) => h('th', t)))),
               h('tbody', s.kullanicilar.map((u) => h('tr', [h('td', { 'data-l': '#' }, u.kullanici_id), h('td', { 'data-l': 'Ad soyad' }, u.ad_soyad), h('td', { 'data-l': 'E-posta' }, u.eposta),
                 h('td', { class: 'mono', 'data-l': 'Telefon' }, u.telefon || '—'), h('td', { 'data-l': 'Rol' }, h('span', { class: 'pill' }, u.rol))]))),
             ]))]),
-          h('section', { class: 'card' }, [h('h3', 'Veritabanı rol matrisi'), h('p', { class: 'note' }, '07_guvenlik.sql · en az yetki ilkesi'),
-            h('table', { class: 'stack' }, [h('thead', h('tr', ['Rol', 'Yapabilir', 'Erişemez'].map((t) => h('th', t)))),
-              h('tbody', matris.map((r) => h('tr', [h('td', { class: 'mono', 'data-l': 'Rol' }, r[0]), h('td', { 'data-l': 'Yapabilir' }, r[1]), h('td', { 'data-l': 'Erişemez' }, r[2])])))])]),
+          h('section', { class: 'card' }, [h('h3', 'Veritabanı rol matrisi'), h('p', { class: 'note' }, '07_guvenlik.sql + 15_roles.sql · en az yetki ilkesi · ayrıntılı GRANT listesi: v_yetki_matrisi'),
+            h('table', { class: 'stack' }, [h('thead', h('tr', ['Rol', 'Görevlendirmedeki adı', 'Yapabilir', 'Erişemez'].map((t) => h('th', t)))),
+              h('tbody', matris.map((r) => h('tr', [h('td', { class: 'mono', 'data-l': 'Rol' }, r[0]), h('td', { class: 'mono', 'data-l': 'Görev adı' }, r[1] || '—'),
+                h('td', { 'data-l': 'Yapabilir' }, r[2]), h('td', { 'data-l': 'Erişemez' }, r[3])])))])]),
         ]),
       ]);
     }
@@ -462,14 +648,20 @@ const Uygulama = {
     function girisPenceresi() {
       if (!s.giris.acik) return null;
       const doldur = (e, p) => { s.giris.eposta = e; s.giris.sifre = p; };
+      const alan = (etiket, ad, ek) => h('label', [etiket, h('input', { value: s.giris[ad] || '', onInput: (e) => (s.giris[ad] = e.target.value), ...ek })]);
       return h('div', { class: 'veil', onClick: (e) => { if (e.target === e.currentTarget) s.giris.acik = false; } },
-        h('form', { class: 'dialog', onSubmit: girisYap, 'aria-label': 'Giriş' }, [
-          h('h2', 'Giriş yap'),
-          h('label', ['E-posta', h('input', { type: 'email', required: true, value: s.giris.eposta, onInput: (e) => (s.giris.eposta = e.target.value), autocomplete: 'username' })]),
-          h('label', ['Şifre', h('input', { type: 'password', required: true, value: s.giris.sifre, onInput: (e) => (s.giris.sifre = e.target.value), autocomplete: 'current-password' })]),
+        h('form', { class: 'dialog', onSubmit: girisYap, 'aria-label': s.kayit ? 'Kayıt' : 'Giriş' }, [
+          h('h2', s.kayit ? 'Kayıt ol' : 'Giriş yap'),
+          s.kayit ? alan('Ad soyad', 'ad_soyad', { required: true, autocomplete: 'name' }) : null,
+          alan('E-posta', 'eposta', { type: 'email', required: true, autocomplete: 'username' }),
+          alan('Şifre', 'sifre', { type: 'password', required: true, minlength: s.kayit ? 8 : null, autocomplete: s.kayit ? 'new-password' : 'current-password' }),
+          s.kayit ? alan('Telefon (isteğe bağlı)', 'telefon', { type: 'tel', pattern: '05[0-9]{9}', placeholder: '05XXXXXXXXX', autocomplete: 'tel' }) : null,
+          s.kayit ? h('p', { class: 'note', style: { margin: 0, fontSize: '13px' } }, 'Şifreniz veritabanında pgcrypto (bcrypt) ile özetlenerek saklanır; e-posta ve telefonunuz diğer rollere maskeli görünür.') : null,
           s.giris.hata ? h('p', { class: 'err' }, s.giris.hata) : null,
-          h('button', { class: 'btn', type: 'submit' }, 'Giriş'),
-          h('div', { class: 'hint' }, ['Örnek hesaplar: ',
+          h('button', { class: 'btn', type: 'submit' }, s.kayit ? 'Kayıt ol ve giriş yap' : 'Giriş'),
+          h('button', { class: 'linkbtn', type: 'button', onClick: () => { s.kayit = !s.kayit; s.giris.hata = ''; } },
+            s.kayit ? 'Hesabınız var mı? Giriş yapın' : 'Hesabınız yok mu? Kayıt olun'),
+          s.kayit ? null : h('div', { class: 'hint' }, ['Örnek hesaplar: ',
             h('button', { type: 'button', onClick: () => doldur('ayse.demir@example.com', 'Yolcu1234!') }, 'yolcu'), ' · ',
             h('button', { type: 'button', onClick: () => doldur('mehmet.op@icomfort.app', 'Operator123!') }, 'operatör'), ' · ',
             h('button', { type: 'button', onClick: () => doldur('admin@icomfort.app', 'Admin1234!') }, 'yönetici')]),

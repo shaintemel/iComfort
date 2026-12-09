@@ -57,6 +57,10 @@ db/
   08_ornek_veri.sql      Demo verisi
   09_testler.sql         Her isteri gösteren test betiği
   09_test_ciktisi.txt    Test betiğinin örnek çıktısı
+  functions.sql          Üye 3 fonksiyonları (fn_doluluk_orani, fn_sonraki_bos_sefer)
+  views.sql              Üye 3 view'ları
+  15_roles.sql           Yetkilendirme tamamlama: varsayılan yetkiler, Üye 3 nesnelerinin yetkileri, v_yetki_matrisi
+  16_roles_test.sql      15_roles.sql'in test betiği (her satır [OK] yazmalı)
 backend/
   src/server.js          REST uç noktaları
   src/db.js              Bağlantı havuzları, RLS için kullanıcı bağlamı
@@ -232,12 +236,27 @@ Planların kanıtı (`EXPLAIN`) `09_test_ciktisi.txt` dosyasının F bölümünd
 Ayrıntılar [aşağıdaki bölümdedir](#yetkilendirme-ve-maskeleme).
 
 ### Ön yüz tasarımı
-Vue 3 ve Leaflet ile üç ekran:
-- **Yolculuk:** Durak arama, hat seçimi, sarı öneri kartı, doluluk çubuklu sefer panosu, gün içi doluluk grafiği, favoriler ve hat renkleriyle çizilmiş harita.
+Vue 3 ve Leaflet ile üç ekran. Arayüz API Gateway sözleşmesine (`gateway/openapi.yaml`, `/api/v1`) göre yazılmıştır.
+- **Yolculuk:** Durak arama, hat seçimi, sarı öneri kartı (`/lines/{kod}/alternatives`), doluluk çubuklu sefer panosu (hat seçilmemişse `/stops/{id}/arrivals`), gün içi doluluk grafiği, favoriler, hat renkleriyle çizilmiş harita ve haritada canlı otobüsler (`/live/vehicles`, 20 saniyede bir yenilenir). Doluluk yüzde olarak gösterilir; %100'ü aşan değerler "kapasite aşımı" olarak işaretlenir.
 - **Analiz:** Hava durumunun dolulukla ilişkisi, hat bazında son 14 günün performansı.
 - **Yönetim:** Yalnızca operatör ve yönetici rolüne açıktır. Maskeli kullanıcı listesini ve rol matrisini gösterir.
 
+- **Giriş / kayıt:** `/auth/login` ve `/auth/register`. Şifre veritabanında pgcrypto ile özetlenir.
+
 Arayüz mobil uyumludur ve açık/koyu temayı destekler.
+
+**Uygulama olarak kurulum (PWA).** Arayüz yüklenebilir bir web uygulamasıdır (`manifest.webmanifest`, `sw.js`, `pwa.js`). Chrome veya Edge adres çubuğundaki "Yükle" simgesiyle, telefonda "Ana ekrana ekle" ile adres çubuğu olmadan kendi penceresinde açılır. Kendini günceller: internet varken dosyalar her zaman ağdan alınır; açıkken yeni sürüm yayınlanırsa uygulama arka plana geçince ya da 30 sn kullanılmayınca yenilenir. API istekleri ve harita karoları önbelleğe alınmaz. Servis çalışanı yalnızca `localhost` veya https üzerinde çalışır.
+
+**Demo ve canlı mod.** Arayüz açılışta `/api/v1/health` adresini dener. Gateway yanıt verirse canlı veriyle, vermezse aynı sözleşmenin yanıt şekillerini üreten demo verisiyle çalışır; böylece gateway beklenmeden geliştirilebilir. Gateway adresi:
+
+| Durum | Kullanılan adres |
+|---|---|
+| `?api=http://host:port/api/v1` ile açıldıysa | O adres (tarayıcıda saklanır) |
+| `?demo` ile açıldıysa | Demo modu zorlanır |
+| Sayfa 8080 portundan sunuluyorsa | `/api/v1` (aynı köken) |
+| Diğer durumlar | `http://localhost:8080/api/v1` (gateway'de CORS açık olmalı) |
+
+Sözleşmede henüz bulunmayan uçlar (`/stops?q=`, `/stops/{id}/profile`, `/stops/{id}/weather`, `/analytics/weather`, `/analytics/line-performance`, `/admin/users`) demo modunda çalışır. Canlı modda 404 dönerse arayüz çökmez, "Bu uç gateway'de henüz yok" yazar.
 
 ---
 
@@ -260,6 +279,12 @@ Arayüz mobil uyumludur ve açık/koyu temayı destekler.
 - **SECURITY DEFINER fonksiyonlar:** Şifre doğrulama veritabanında bcrypt (pgcrypto) ile yapılır. Uygulama şifre hash'ini hiçbir zaman okumaz.
 - **Denetim kaydı:** Kullanıcı, araç ve sefer değişiklikleri `denetim_log` tablosuna kaydedilir. Şifre hash'i bu kayda yazılmaz.
 - **Oturum sınırları:** Rol bazında `statement_timeout`, bağlantı limiti ve analist için salt okunur işlem modu tanımlıdır.
+- **Varsayılan yetkiler (`15_roles.sql`):** Yeni yazılan fonksiyonlar PUBLIC'e kapalı doğar; yönetici gelecekte eklenen her nesneye otomatik yetkilidir. (`ALTER DEFAULT PRIVILEGES IN SCHEMA ... REVOKE` şema düzeyinde etkisiz olduğu için genel varsayılan kullanılır.)
+- **Yetki matrisi:** `v_yetki_matrisi` view'ı hangi rolün hangi tablo, kolon, view, fonksiyon ve prosedürde hangi yetkiye sahip olduğunu sistem kataloğundan okur.
+
+Görevlendirme belgesindeki rol adlarının karşılıkları: `uygulama_rolu` → `rol_uygulama`, `analist_rolu` → `rol_analist`, `yonetici` → `rol_admin`. Canlı konum tablolarının yetkileri `12_konum_yetki.sql` dosyasındadır.
+
+Yetkilendirmenin testi: `psql -d icomfort -f 16_roles_test.sql`
 
 > **Not:** `07_guvenlik.sql` içindeki şifreler örnek değerlerdir. Gerçek kullanımda mutlaka değiştirin.
 
