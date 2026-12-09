@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<definitions name="DurakAsistani"
+  targetNamespace="http://yzm3219.local/durak"
+  xmlns:tns="http://yzm3219.local/durak"
+  xmlns:s="http://www.w3.org/2001/XMLSchema"
+  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+  xmlns="http://schemas.xmlsoap.org/wsdl/">
+
+  <types>
+    <s:schema targetNamespace="http://yzm3219.local/durak" elementFormDefault="qualified">
+
+      <s:complexType name="Durak">
+        <s:sequence>
+          <s:element name="DurakId"   type="s:int"/>
+          <s:element name="DurakKodu" type="s:string"/>
+          <s:element name="DurakAdi"  type="s:string"/>
+          <s:element name="Enlem"     type="s:decimal"/>
+          <s:element name="Boylam"    type="s:decimal"/>
+          <s:element name="MesafeKm"  type="s:decimal"/>
+          <s:element name="Hatlar"    type="s:string"/>
+        </s:sequence>
+      </s:complexType>
+
+      <s:complexType name="Sefer">
+        <s:sequence>
+          <s:element name="SeferId"      type="s:long"/>
+          <s:element name="HatKodu"      type="s:string"/>
+          <s:element name="HatAdi"       type="s:string"/>
+          <s:element name="Yon"          type="s:string"/>
+          <s:element name="VarisZamani"  type="s:dateTime"/>
+          <s:element name="BeklemeDk"    type="s:int"/>
+          <s:element name="DolulukOrani" type="s:decimal" nillable="true"/>
+          <s:element name="Seviye"       type="s:string"/>
+          <s:element name="Onerilen"     type="s:boolean"/>
+        </s:sequence>
+      </s:complexType>
+
+      <s:element name="GetYakinDuraklarRequest">
+        <s:complexType><s:sequence>
+          <s:element name="Enlem"     type="s:decimal"/>
+          <s:element name="Boylam"    type="s:decimal"/>
+          <s:element name="YaricapKm" type="s:decimal" minOccurs="0"/>
+        </s:sequence></s:complexType>
+      </s:element>
+
+      <s:element name="GetYakinDuraklarResponse">
+        <s:complexType><s:sequence>
+          <s:element name="Durak" type="tns:Durak" minOccurs="0" maxOccurs="unbounded"/>
+        </s:sequence></s:complexType>
+      </s:element>
+
+      <s:element name="GetSeferDurumRequest">
+        <s:complexType><s:sequence>
+          <s:element name="HatKodu"   type="s:string"/>
+          <s:element name="DurakId"   type="s:int"/>
+          <s:element name="PencereDk" type="s:int" minOccurs="0"/>
+        </s:sequence></s:complexType>
+      </s:element>
+
+      <s:element name="GetSeferDurumResponse">
+        <s:complexType><s:sequence>
+          <s:element name="Sefer" type="tns:Sefer" minOccurs="0" maxOccurs="unbounded"/>
+        </s:sequence></s:complexType>
+      </s:element>
+
+    </s:schema>
+  </types>
+
+  <message name="GetYakinDuraklarIn">  <part name="parameters" element="tns:GetYakinDuraklarRequest"/></message>
+  <message name="GetYakinDuraklarOut"> <part name="parameters" element="tns:GetYakinDuraklarResponse"/></message>
+  <message name="GetSeferDurumIn">     <part name="parameters" element="tns:GetSeferDurumRequest"/></message>
+  <message name="GetSeferDurumOut">    <part name="parameters" element="tns:GetSeferDurumResponse"/></message>
+
+  <portType name="DurakPortType">
+    <operation name="GetYakinDuraklar">
+      <input  message="tns:GetYakinDuraklarIn"/>
+      <output message="tns:GetYakinDuraklarOut"/>
+    </operation>
+    <operation name="GetSeferDurum">
+      <input  message="tns:GetSeferDurumIn"/>
+      <output message="tns:GetSeferDurumOut"/>
+    </operation>
+  </portType>
+
+  <binding name="DurakBinding" type="tns:DurakPortType">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <operation name="GetYakinDuraklar">
+      <soap:operation soapAction="http://yzm3219.local/durak/GetYakinDuraklar"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+    <operation name="GetSeferDurum">
+      <soap:operation soapAction="http://yzm3219.local/durak/GetSeferDurum"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+  </binding>
+
+  <service name="DurakAsistaniService">
+    <port name="DurakPort" binding="tns:DurakBinding">
+      <soap:address location="http://localhost:8081/soap/durak"/>
+    </port>
+  </service>
+</definitions>

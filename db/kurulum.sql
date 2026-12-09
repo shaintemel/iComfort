@@ -24,3 +24,13 @@
 \echo '>> 15 Yetkilendirme tamamlama (varsayılan yetkiler, yetki matrisi)'
 \i 15_roles.sql
 \echo '>> Kurulum tamamlandı. Testler için: psql -d icomfort -f 09_testler.sql'
+\echo '>> 10 Canlı konum katmanı'
+\i 10_canli_konum.sql
+\echo '>> 11 Konum prosedürleri'
+\i 11_konum_prosedurler.sql
+\echo '>> 12 Konum yetkileri'
+\i 12_konum_yetki.sql
+\echo '>> 14 Konum indeksleri'
+\i 14_konum_indeksler.sql
+\echo '>> 17 Gateway analiz ve yönetim okuma yetkisi'
+\i 17_gateway_okuma.sql
