@@ -26,7 +26,8 @@ message PredictResponse {
 message RecommendRequest {
   int32 stop_id = 1;             // bekledigin durak
   int32 line_id = 2;             // binecegin hat (hat_id)
-  double threshold_percent = 3;  // kabul edilen en yuksek doluluk yuzdesi
+  double threshold_percent = 3;  // kabul edilen en yuksek doluluk yuzdesi (0 ise 60)
+  string at_time = 4;            // istege bagli, ISO-8601 (bos ise su an); demo/test icin
 }
 
 message RecommendResponse {
