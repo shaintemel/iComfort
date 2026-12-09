@@ -2,7 +2,14 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffd200">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="iComfort">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="ikon/icon-192.png">
+<link rel="apple-touch-icon" href="ikon/apple-touch-icon.png">
 <title>iComfort</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -33,7 +40,7 @@ button{cursor:pointer}
 .mono{font-family:"Overpass Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
 
 /* Üst bar */
-.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:10px max(2vw,14px);background:#121417;color:#f2f1ec;border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:calc(10px + env(safe-area-inset-top)) max(2vw,14px,env(safe-area-inset-right)) 10px max(2vw,14px,env(safe-area-inset-left));background:#121417;color:#f2f1ec;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:-.01em}
 .brand svg{flex:none}
 .brand small{display:block;font-weight:400;font-size:13px;opacity:.7;letter-spacing:0}
@@ -189,5 +196,6 @@ th{font-size:13px;color:var(--muted);font-weight:600}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="demo-veri.js"></script>
 <script src="app.js"></script>
+<script src="pwa.js"></script>
 </body>
 </html>

@@ -245,6 +245,8 @@ Vue 3 ve Leaflet ile üç ekran. Arayüz API Gateway sözleşmesine (`gateway/op
 
 Arayüz mobil uyumludur ve açık/koyu temayı destekler.
 
+**Uygulama olarak kurulum (PWA).** Arayüz yüklenebilir bir web uygulamasıdır (`manifest.webmanifest`, `sw.js`, `pwa.js`). Chrome veya Edge adres çubuğundaki "Yükle" simgesiyle, telefonda "Ana ekrana ekle" ile adres çubuğu olmadan kendi penceresinde açılır. Kendini günceller: internet varken dosyalar her zaman ağdan alınır; açıkken yeni sürüm yayınlanırsa uygulama arka plana geçince ya da 30 sn kullanılmayınca yenilenir. API istekleri ve harita karoları önbelleğe alınmaz. Servis çalışanı yalnızca `localhost` veya https üzerinde çalışır.
+
 **Demo ve canlı mod.** Arayüz açılışta `/api/v1/health` adresini dener. Gateway yanıt verirse canlı veriyle, vermezse aynı sözleşmenin yanıt şekillerini üreten demo verisiyle çalışır; böylece gateway beklenmeden geliştirilebilir. Gateway adresi:
 
 | Durum | Kullanılan adres |
