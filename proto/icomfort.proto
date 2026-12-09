@@ -17,7 +17,7 @@ message PredictRequest {
 }
 
 message PredictResponse {
-  double occupancy_percent = 1;  // 0-100, veritabanindaki birimle ayni
+  double occupancy_percent = 1;  // 0-150 yuzde (100 ustu kapasite asimi), veritabanindaki d_oran ile ayni
   double confidence = 2;         // 0-1 arasi guven skoru
   string model_version = 3;      // ornek: xgb-v1.2
   bool from_cache = 4;           // cache'ten mi geldi (gecikme olcumu icin)
@@ -33,6 +33,6 @@ message RecommendResponse {
   bool found = 1;                // false: uygun sefer yok
   int64 trip_id = 2;
   int32 wait_minutes = 3;
-  double predicted_percent = 4;
+  double predicted_percent = 4;  // 0-150 yuzde
   string line_code = 5;
 }
