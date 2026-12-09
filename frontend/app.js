@@ -583,7 +583,7 @@ const Uygulama = {
       if (s.analiz.hata) return h('main', { class: 'page' }, [h('h1', 'Doluluk analizi'), h('div', { class: 'empty' }, s.analiz.hata)]);
       return h('main', { class: 'page' }, [
         h('h1', yuzde != null ? `Yağmurlu saatlerde araçlar ortalamanın %${yuzde} üstünde dolu` : 'Doluluk analizi'),
-        h('p', { class: 'lead' }, 'Geçmiş yolcu sayımları ile saatlik hava durumu eşleştirildi. Tahmin modeli bu farkı katsayı olarak kullanır. Veriler salt okunur analist rolüyle okunur.'),
+        h('p', { class: 'lead' }, 'Geçmiş yolcu sayımları ile saatlik hava durumu eşleştirildi. Tahmin modeli bu farkı katsayı olarak kullanır. Veriler salt okunur görünümlerden (kişisel veri içermez) gelir.'),
         h('div', { class: 'grid2' }, [
           h('section', { class: 'card' }, [
             h('h3', 'Hava durumuna göre ortalama doluluk'),
@@ -630,7 +630,7 @@ const Uygulama = {
         h('h1', 'Kullanıcılar ve yetkiler'),
         h('p', { class: 'lead' }, 'Kişisel veriler v_kullanici_maskeli view\'ından gelir: yönetici dışındaki her rol adı, e-postayı ve telefonu maskeli görür. Şifre hash\'i hiçbir view\'da yoktur.'),
         h('div', { class: 'grid1' }, [
-          h('section', { class: 'card' }, [h('h3', 'Kayıtlı kullanıcılar'), h('p', { class: 'note' }, 'Bu bağlantı analist rolüyle açıldığı için maskeli.'),
+          h('section', { class: 'card' }, [h('h3', 'Kayıtlı kullanıcılar'), h('p', { class: 'note' }, 'Gateway veritabanına admin olmayan uygulama rolüyle bağlandığı için yönetici girişinde bile maskeli gelir.'),
             s.yonetimHata ? h('p', { class: 'err' }, s.yonetimHata) :
             h('div', { class: 'scroll' }, h('table', { class: 'stack' }, [
               h('thead', h('tr', ['#', 'Ad soyad', 'E-posta', 'Telefon', 'Rol'].map((t) => h('th', t)))),
