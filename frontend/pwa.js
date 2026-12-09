@@ -10,6 +10,7 @@
 (function () {
   const kuruluMu = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   if (kuruluMu()) return;
+  if (/[?&]temiz/.test(location.search)) return;                 // ekran kaydı ve görüntü için düğmeyi gizler
   let kapali = false; try { kapali = sessionStorage.getItem('icomfort_ekle_kapali') === '1'; } catch {}
   if (kapali) return;
 
