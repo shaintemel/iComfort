@@ -22,4 +22,5 @@
 \echo '>> 10 Canlı konum katmanı'
 \i 10_canli_konum.sql
 \echo '>> 11 Konum prosedürleri'
-\i 11_konum_prosedurler.sql
+\i 11_konum_prosedurler.sqlcho ">> 17 Gateway analiz ve yönetim okuma yetkisi"
+\i 17_gateway_okuma.sql
