@@ -17,9 +17,14 @@ AS $$
     GROUP BY a.toplam_kapasite;
 $$;
 
--- F-B) Esigin altinda dolulukta gelen ilk sefer
+-- F-B) Esigin altinda kalan seferler arasindan en iyi dengeyi veren sefer
 --      p_esik: kabul edilen en yuksek tahmini doluluk (yuzde)
---      Pencerede uygun sefer yoksa bos doner.
+--      p_pencere_dk: en fazla kac dakika bekleme dikkate alinir (ust sinir)
+--      Secim: skor = bekleme_dk + 0.3 * tahmini_oran, en dusuk skor kazanir.
+--      0.3 anlami: doluluk 10 puan azalirsa 3 dakika fazla beklemeye deger.
+--      Daha cok bekleme pahasina bos arac isteniyorsa 0.3 degerini buyutun,
+--      hizli binmek isteniyorsa kucultun (alttaki ORDER BY satirinda).
+--      Esigi asan seferler elenir. Uygun sefer yoksa bos doner.
 CREATE OR REPLACE FUNCTION fn_sonraki_bos_sefer(
     p_durak_id    integer,
     p_hat_id      integer,
@@ -40,7 +45,7 @@ AS $$
     FROM fn_alternatif_seferler(p_durak_id, p_hat_id, p_zaman, p_pencere_dk) a
     WHERE a.ayni_hat
       AND a.tahmini_oran <= p_esik
-    ORDER BY a.varis_zamani
+    ORDER BY a.bekleme_dk + 0.3 * a.tahmini_oran, a.varis_zamani
     LIMIT 1;
 $$;
 -- Yetkilendirme: gRPC sunucusu (ml_servis) yalnizca bu fonksiyonlari calistirabilir.
