@@ -14,6 +14,19 @@ Ornek verinin tarihleri kurulum gunune gore uretildigi icin "su an" icin sefer
 bulunmayabilir. Gecmis bir ani simule etmek icin:
 `$env:AT_TIME="2026-12-07T16:20:00+03:00"; npm run test-client`
 
+## Benchmark
+Sunucu calisirken `npm run bench` ile soguk `PredictOccupancy`, cache-hit
+`PredictOccupancy` ve `RecommendTrip` gecikmelerini olcun. Her olcum icin
+ortalama, p50, p95 ve maksimum sure ms olarak yazdirilir. `N` varsayilani 50;
+`TRIP_ID` soguk sefer kimlik araliginin baslangici (varsayilan 1), `STOP_ID`
+varsayilani 4, `LINE_ID` varsayilani 1'dir. `AT_TIME` istege baglidir.
+Ornek:
+`$env:N="50"; $env:TRIP_ID="1"; $env:STOP_ID="4"; $env:LINE_ID="1"; $env:AT_TIME="2026-12-07T16:20:00+03:00"; npm run bench`
+
+Soguk olcumde yalnizca `from_cache=false` yanitlari istatistiklere girer;
+`NOT_FOUND` ve onceki cache isabetleri ayri sayilir. Cache olcumu, soguk
+olcumdeki ilk basarili seferle yapilir ve olcum disi bir on cagriyla cache isitilir.
+
 ## Tasarim notlari
 - Veritabanina yalnizca `ml_servis` rolu ile baglanir (en az yetki).
 - `PredictOccupancy`: en yeni kayitli tahmini okur; yoksa `fn_tahmini_doluluk`'a duser; o da yoksa NOT_FOUND.

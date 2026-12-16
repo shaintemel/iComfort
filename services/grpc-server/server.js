@@ -17,12 +17,17 @@ const def = protoLoader.loadSync(PROTO_PATH, {
 const icomfort = grpc.loadPackageDefinition(def).icomfort.v1;
 
 // ---- veritabani baglantisi ------------------------------------------------
+if (!process.env.PGPASSWORD) {
+  console.error('HATA: PGPASSWORD ortam degiskeni tanimli degil.');
+  process.exit(1);
+}
+
 const pool = new Pool({
   host: process.env.PGHOST || 'localhost',
   port: Number(process.env.PGPORT) || 5432,
   database: process.env.PGDATABASE || 'icomfort',
   user: process.env.PGUSER || 'ml_servis',
-  password: process.env.PGPASSWORD || 'Degistir_Ml_123',
+  password: process.env.PGPASSWORD,
   max: 5,
 });
 
