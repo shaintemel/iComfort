@@ -362,7 +362,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  oran:         { type: number, example: 72.4 }
+                  oran:         { type: number, minimum: 0, maximum: 150, example: 72.4, description: "Yüzde. 100 üstü kapasite aşımı (ayakta yolcu) demektir; veritabanındaki d_oran ile aynı aralık." }
                   seviye:       { $ref: '#/components/schemas/Seviye' }
                   guven:        { type: number, nullable: true }
                   model_surumu: { type: string, nullable: true }
@@ -393,7 +393,7 @@ paths:
                 properties:
                   sefer_id:     { type: integer }
                   bekleme_dk:   { type: integer }
-                  tahmini_oran: { type: number }
+                  tahmini_oran: { type: number, minimum: 0, maximum: 150, description: "Yüzde. 100 üstü kapasite aşımı demektir." }
                   hat_kodu:     { type: string }
                   kaynak:       { type: string, enum: [grpc] }
         '400': { description: Eksik parametre }
