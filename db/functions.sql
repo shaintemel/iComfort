@@ -38,7 +38,6 @@ RETURNS TABLE (
     bekleme_dk    integer,
     tahmini_oran  numeric)
 LANGUAGE sql STABLE
-SECURITY DEFINER   -- sahibinin yetkisiyle calisir: ml_servis alttaki tablolari okuyamaz, sadece bunu calistirir
 SET search_path = durak, public
 AS $$
     SELECT a.sefer_id, a.hat_kodu, a.varis_zamani, a.bekleme_dk, a.tahmini_oran
@@ -48,10 +47,13 @@ AS $$
     ORDER BY a.bekleme_dk + 0.3 * a.tahmini_oran, a.varis_zamani
     LIMIT 1;
 $$;
--- Yetkilendirme: gRPC sunucusu (ml_servis) yalnizca bu fonksiyonlari calistirabilir.
--- (07_guvenlik.sql fonksiyonlari PUBLIC'ten geri aldigi icin acikca vermek gerekir.)
+-- ML servisi hat bilgisini okuyabilir; kisi verisine veya diger hat tablolarina erisemez.
+GRANT SELECT ON hat TO rol_ml_servis;
+
+-- Yetkilendirme: gRPC sunucusu (ml_servis) yalnizca gerekli fonksiyonlari calistirir.
 GRANT EXECUTE ON FUNCTION
     fn_doluluk_orani(bigint),
+    fn_doluluk_seviyesi(numeric),
     fn_sonraki_bos_sefer(integer, integer, numeric, timestamptz, integer),
     fn_alternatif_seferler(integer, integer, timestamptz, integer),
     fn_tahmini_doluluk(bigint, integer)
