@@ -4,7 +4,9 @@ const path = require("path");
 const grpc = require("@grpc/grpc-js");
 const protoLoader = require("@grpc/proto-loader");
 
-const PROTO_YOLU     = path.join(__dirname, "..", "proto", "icomfort.proto");
+// Sözleşme tek kaynakta: repo kökündeki proto/ klasörü. Gateway ve gRPC
+// sunucusu aynı dosyayı okur, kopya tutulmaz.
+const PROTO_YOLU     = path.join(__dirname, "..", "..", "proto", "icomfort.proto");
 const ADRES          = process.env.GRPC_ADRES ?? "localhost:50051";
 const ZAMAN_ASIMI_MS = 800;   // arayüz donmasın; süre dolarsa veritabanına düşeriz
 
