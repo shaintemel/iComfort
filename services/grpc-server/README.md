@@ -1,0 +1,36 @@
+# iComfort gRPC sunucusu
+
+Doluluk tahmini (`PredictOccupancy`) ve sefer onerisi (`RecommendTrip`) servisi.
+Sozlesme: `proto/icomfort.proto` (paket `icomfort.v1`).
+
+## Calistirma
+1. Veritabani yeni ve bossa kok dizinde `psql -d icomfort -f db/kurulum.sql` calistirin. Bu kurulum mevcut `durak` semasini silip yeniden olusturur.
+2. Bu klasorde `copy .env.example .env` calistirin; `PGPASSWORD` degerini `ml_servis` veritabani rolunun parolasiyla degistirin. Sunucu parola tanimli degilse baslamaz.
+3. `npm install`
+4. Bu klasorden `npm start` ile sunucuyu baslatin (varsayilan port 50051).
+5. Baska bir terminalde `npm run test-client` calistirin.
+
+Ornek verinin tarihleri kurulum gunune gore uretildigi icin "su an" icin sefer
+bulunmayabilir. Gecmis bir ani simule etmek icin:
+`$env:AT_TIME="2026-12-07T16:20:00+03:00"; npm run test-client`
+
+## Benchmark
+Sunucu calisirken `npm run bench` ile soguk `PredictOccupancy`, cache-hit
+`PredictOccupancy` ve `RecommendTrip` gecikmelerini olcun. Her olcum icin
+ortalama, p50, p95 ve maksimum sure ms olarak yazdirilir. `N` varsayilani 50;
+`TRIP_ID` soguk sefer kimlik araliginin baslangici (varsayilan 1), `STOP_ID`
+varsayilani 4, `LINE_ID` varsayilani 1'dir. `AT_TIME` istege baglidir.
+Ornek:
+`$env:N="50"; $env:TRIP_ID="1"; $env:STOP_ID="4"; $env:LINE_ID="1"; $env:AT_TIME="2026-12-07T16:20:00+03:00"; npm run bench`
+
+Soguk olcumde yalnizca `from_cache=false` yanitlari istatistiklere girer;
+`NOT_FOUND` ve onceki cache isabetleri ayri sayilir. Cache olcumu, soguk
+olcumdeki ilk basarili seferle yapilir ve olcum disi bir on cagriyla cache isitilir.
+
+## Tasarim notlari
+- Veritabanina yalnizca `ml_servis` rolu ile baglanir (en az yetki).
+- `fn_sonraki_bos_sefer` cagiran rolun yetkileriyle calisir; ML rolune yalnizca gerekli `hat` okuma yetkisi verilir.
+- `PredictOccupancy`: en yeni kayitli tahmini okur; yoksa `fn_tahmini_doluluk`'a duser; o da yoksa NOT_FOUND.
+- `SIMULATED_NOW` (.env): demo icin "su an" yerine sabit zaman; istekteki `at_time` bunu ezer.
+- 60 saniyelik bellek ici cache (`CACHE_TTL_SN`), her cagrinin gecikmesi loga yazilir.
+- `RecommendTrip`: doluluk esigini uygular, sonra bekleme ve doluluk skoruyla en uygun seferi secer.
