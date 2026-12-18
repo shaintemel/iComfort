@@ -61,6 +61,7 @@ db/
   views.sql              Üye 3 view'ları
   15_roles.sql           Yetkilendirme tamamlama: varsayılan yetkiler, Üye 3 nesnelerinin yetkileri, v_yetki_matrisi
   16_roles_test.sql      15_roles.sql'in test betiği (her satır [OK] yazmalı)
+  19_veri_tazele.sql     Demo öncesi ileri tarihli sefer üretir (kurulum gününden bağımsız; kuruluma dahil değil)
 backend/
   src/server.js          REST uç noktaları
   src/db.js              Bağlantı havuzları, RLS için kullanıcı bağlamı
@@ -70,6 +71,19 @@ frontend/
   index.html             Arayüz ve stiller
   app.js                 Vue uygulaması (derleme adımı gerektirmez)
   demo-veri.js           API yokken kullanılan veri anlık görüntüsü
+veri/                    Gerçek veri katmanı: İETT + İBB Açık Veri + Open-Meteo (ayrıntı: veri/README.md)
+  db/                    'icomfort' şeması ve model/servis için view'lar
+  scripts/               Veri indirme, veritabanına yükleme ve canlı veri toplayıcı
+ml/
+  egit.py                Doluluk modeli (gradyan artırma): eğitim, MAE/RMSE karşılaştırması, JSON dışa aktarım
+services/
+  grpc-server/           gRPC tahmin servisi; model.js + model/doluluk_gbr_v1.json
+  hava-collector/        Open-Meteo saatlik hava -> hava_durumu (modelin hava girdisi)
+docs/
+  model-degerlendirme.md Model ve geçmiş ortalama: MAE/RMSE tablosu, öğrenilen hava etkisi
+  veri-aktarimi.md       Gerçek veri katmanının uygulama şemasına aktarımı
+  api-secim-gerekcesi.md API seçim gerekçesi slaytı
+  rapor-model-bolumu.md  Raporun model bölümü
 ```
 
 ## Kurulum
@@ -94,7 +108,46 @@ npm start                 # http://localhost:3000
 
 Arayüze `http://localhost:3000` adresinden erişilir. API'ye ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve veritabanından alınmış örnek veriyle çalışır. `frontend/index.html` dosyası doğrudan bir statik sunucuda da açılabilir.
 
-> **Not:** Duraklar gerçek İstanbul konumlarına yakındır. Hatlar, araçlar, yolcu sayımları ve hava durumu ise **sentetik** veridir ve kurulum anına göre son 28 gün için üretilir. İETT ve Open-Meteo entegrasyonu tamamlandığında bu veriler gerçek kaynaklarla değiştirilecektir.
+### Demo öncesi (her sunumdan önce)
+
+Örnek veri seferleri kurulum gününe göre üretir; birkaç gün sonra "sefer yok" görünür. Kurulumu
+yenilemeden ileri tarihli seferleri ve havayı tazelemek için:
+
+```bash
+psql -d icomfort -f db/19_veri_tazele.sql          # varsayılan 2 gün ileri; -v ileri_gun=5 ile değişir
+cd services/hava-collector && npm install && npm start   # Open-Meteo: önümüzdeki 3 günün saatlik havası
+```
+
+Betik yalnızca şu andan sonraki seferleri ekler, mevcut satırlara dokunmaz ve tekrar çalıştırmak güvenlidir.
+
+### Doluluk modeli (gbr-v1)
+
+gRPC tahmin servisi `services/grpc-server/model/doluluk_gbr_v1.json` dosyasındaki modeli kullanır:
+tahmin = geçmiş ortalama × modelin gerçek İstanbulkart ve Open-Meteo verisinden öğrendiği saat, gün,
+ay, tatil ve hava düzeltmesi. Test döneminde geçmiş ortalamaya göre biniş MAE'si %23, RMSE'si %25
+düşüktür; ayrıntı ve hava etkisi tablosu [`docs/model-degerlendirme.md`](docs/model-degerlendirme.md).
+Modeli yeniden eğitmek için (gerçek veri katmanı yüklü olmalı):
+
+```bash
+cd ml
+pip install -r requirements.txt
+python egit.py --sifre "..."     # modeli, docs/model-degerlendirme.md ve ml/sonuclar/metrikler.csv'yi yeniden yazar
+```
+
+> **Not:** Yukarıdaki kurulum **demo modudur**: duraklar gerçek İstanbul konumlarına yakındır; hatlar, araçlar, yolcu sayımları ve hava durumu **sentetiktir** ve kurulum anına göre son 28 gün için üretilir. `09_testler.sql` bu demo veriyle çalışır.
+
+### Gerçek veri modu (İETT + İBB Açık Veri + Open-Meteo)
+
+Demo verisi yerine gerçek durak, hat, araç, sefer ve hava verisiyle kurar. Gereksinim: Python 3 ve `pip install psycopg2-binary`. Ham veri (`ham/`, `canli/`, ~98 MB) git'te tutulmaz; ekipteki `iComfort_veri` klasöründen `veri/` altına kopyalanır ya da `veri/README.md`'deki betiklerle yeniden indirilir. Aktarımın ayrıntısı ve ölçülen satır sayıları: [`docs/veri-aktarimi.md`](docs/veri-aktarimi.md).
+
+```bash
+cd veri/scripts
+python db_kur.py --sifre "..."            # 1) gerçek veriyi 'icomfort' şemasına yükler (ayrıntı: veri/README.md)
+python uygulamaya_aktar.py --sifre "..."  # 2) uygulamanın 'durak' şemasını db/kurulum.sql sırasıyla (08 hariç) kurar, gerçek veriyle doldurur
+python canli_veri_toplayici.py --db --sifre "..."   # (isteğe bağlı) canlı araç konumu ve hava
+```
+
+`uygulamaya_aktar.py` duraklarını, hatlarını, güzergâhlarını, araçlarını (İETT kapı no), geçmiş seferlerini (İETT sefer arşivi), gelecek seferlerini (İETT planlı tarife) ve saatlik havasını (Open-Meteo) **gerçek** kaynaktan alır. Açık veride sefer × durak yolcu sayımı olmadığından `yolcu_sayim` son 7 günün tamamlanan seferleri için 2023–2024 gerçek saatlik İstanbulkart binişlerinden **tahmini** üretilir; `fn_tahmini_doluluk` bunun üzerinden çalışır, ML servisi `doluluk_tahmini` tablosuna yazdığında onun tahmini önceliklidir. Veriyi güncellemek için script tekrar çalıştırılır (her seferinde `durak` şemasını baştan kurar).
 
 ---
 
