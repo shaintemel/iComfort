@@ -28,6 +28,9 @@ Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 | 1. Hat ve durak seçimi | Kullanıcı beklediği durağı ve bineceği hattı seçer. | `durak`, `hat`, `v_hat_guzergah`, `fn_yakin_duraklar` |
 | 2. Kalabalık analizi | Yaklaşan seferler, modele dayalı doluluk oranlarıyla listelenir. | `v_yaklasan_seferler`, `fn_tahmini_doluluk` |
 | 3. Alternatif öneri | Daha rahat yolculuk için bir sonraki boş sefer önerilir. | `fn_alternatif_seferler` |
+| 4. Rota planlama | Kullanıcı konumunu (ya da haritadan bir noktayı) ve varış durağını seçer; aktarmasız hatlar süre, bekleme ve yolculuk boyunca doluluk ile listelenir, seçilen rota haritada vurgulanır. | `hat_durak`, `fn_yakin_duraklar`, `fn_tahmini_doluluk` |
+
+Arayüzde sesli okuma, mikrofonla varış söyleme, klavyeyle kullanım ve yazı büyütme de vardır. Rota için arayüz önce `GET /api/v1/routes?from=&to=` ucunu çağırır; uç gateway'de yoksa sonucu hat güzergâhlarından kendisi hesaplar. Tarayıcı konumu yalnızca `localhost` ya da HTTPS üzerinde çalışır.
 
 ## Mimari
 
