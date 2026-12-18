@@ -28,7 +28,7 @@ Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 | 1. Hat ve durak seçimi | Kullanıcı beklediği durağı ve bineceği hattı seçer. | `durak`, `hat`, `v_hat_guzergah`, `fn_yakin_duraklar` |
 | 2. Kalabalık analizi | Yaklaşan seferler, modele dayalı doluluk oranlarıyla listelenir. | `v_yaklasan_seferler`, `fn_tahmini_doluluk` |
 | 3. Alternatif öneri | Daha rahat yolculuk için bir sonraki boş sefer önerilir. | `fn_alternatif_seferler` |
-| 4. Rota planlama | Kullanıcı konumunu (ya da haritadan bir noktayı) ve varış durağını seçer; aktarmasız hatlar süre, bekleme ve yolculuk boyunca doluluk ile listelenir, seçilen rota haritada vurgulanır. | `hat_durak`, `fn_yakin_duraklar`, `fn_tahmini_doluluk` |
+| 4. Rota planlama | Başlangıç (konum, harita, durak) ve varış (durak, yer adı, haritadan nokta) seçilir, **Rota bul** ile arama yapılır. Doğrudan ve tek aktarmalı rotalar süre, bekleme ve durak durak doluluk ile listelenir; hız/denge/rahat tercihi ve kalkış saati seçilebilir. Hat dışı varışta en uygun duraktan inilip yürünür; toplu taşıma ağı dışında yalnızca yürüyüş rotası verilir. Seçilen rota adım adım takip edilir (konuma göre otomatik ilerleme, sesli tarif ve komut, kalabalık/iniş/sapma uyarıları). | `hat_durak`, `fn_yakin_duraklar`, `fn_tahmini_doluluk` |
 
 Arayüzde sesli okuma, mikrofonla varış söyleme, klavyeyle kullanım ve yazı büyütme de vardır. Rota için arayüz önce `GET /api/v1/routes?from=&to=` ucunu çağırır; uç gateway'de yoksa sonucu hat güzergâhlarından kendisi hesaplar. Tarayıcı konumu yalnızca `localhost` ya da HTTPS üzerinde çalışır.
 
@@ -318,3 +318,14 @@ Yetkilendirmenin testi: `psql -d icomfort -f 16_roles_test.sql`
 | Yolcu | `ayse.demir@example.com` | `Yolcu1234!` |
 | Operatör | `mehmet.op@icomfort.app` | `Operator123!` |
 | Yönetici | `admin@icomfort.app` | `Admin1234!` |
+
+
+## Arayüz testleri
+
+Rota hesabının saf mantığı (`frontend/rota-mantik.js`: aktarma bulma, rotadan sapma, saat çözümleme, sefer uyarısı, ek sefer önerisi) Node ile test edilir:
+
+```
+node --test frontend/test/rota-mantik.test.js
+```
+
+Yürüyüş yolları ve yer araması OpenStreetMap hizmetlerinden (yaya yönlendirme, Nominatim) gelir; Türkiye genelinde çalışır, internet gerektirir.

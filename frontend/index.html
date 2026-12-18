@@ -226,6 +226,24 @@ th{font-size:13px;color:var(--muted);font-weight:600}
 .rota-bul{width:100%;min-height:52px;font-size:17px}
 .rota-ozet{background:var(--sign);color:var(--sign-ink);border-radius:12px;padding:12px 14px;display:grid;gap:2px}
 .rota-ozet strong{font-size:17px;line-height:1.25}.rota-ozet span{font-size:14px}
+.tag.rahat{background:var(--c-bos);color:#fff}
+.tercih{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.tercih small{color:var(--muted);min-width:3.2em}
+.saat{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:0 8px;font:inherit}
+.uyari{background:#fff3c4;color:#3a2e00;border:2px solid #d9a900;border-radius:12px;padding:10px 12px;display:grid;gap:6px;font-weight:600}
+.sonlar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.sonlar small{width:100%;color:var(--muted)}
+.mini.ikinci{opacity:.85}.ozet-paylas{justify-self:start;margin-top:6px}
+/* Yüksek kontrast ve basit mod */
+:root.kontrast{color-scheme:dark;--bg:#000;--panel:#000;--ink:#fff;--muted:#f0f0f0;--line:#fff;--soft:#0d0d0d}
+:root.kontrast button,:root.kontrast input,:root.kontrast .card,:root.kontrast .rkart{border-color:#fff!important}
+:root.kontrast a,:root.kontrast .linkbtn{color:#ffe14d}
+:root.kontrast .uyari{background:#ffe14d;color:#000}
+:root.basit .tab:not(:first-child),:root.basit .mode,:root.basit .who,:root.basit .tercih,:root.basit .ikinci,:root.basit .sonlar,:root.basit .install,:root.basit .adim-ek .mini:nth-child(n+3){display:none}
+:root.basit .mini{min-height:54px;font-size:17px}:root.basit .btn{min-height:58px;font-size:19px}
+.cevrimdisi{background:#7a1f1f;color:#fff;padding:10px 16px;font-weight:700;text-align:center}
+.oneri-liste{list-style:none;margin:0;padding:0;display:grid;gap:8px}.oneri-liste li{display:flex;gap:10px;align-items:center}
+.isi{border-collapse:collapse;font-size:12px;min-width:640px}.isi th,.isi td{padding:4px 5px;text-align:center;border:1px solid var(--line)}
+.isi tbody th{text-align:left;position:sticky;left:0;background:var(--panel);white-space:nowrap}
+@media print{header,nav,.mini,.noprint,.cevrimdisi,.who,.yazi{display:none!important}}
 .acik-karo{filter:grayscale(.85) contrast(.9) brightness(1.04)}
 .koyu-karo{filter:invert(1) hue-rotate(180deg) grayscale(.8) brightness(.85) contrast(.9)}
 
@@ -269,6 +287,7 @@ th{font-size:13px;color:var(--muted);font-weight:600}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/vue/3.4.21/vue.global.prod.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="demo-veri.js"></script>
+<script src="rota-mantik.js"></script>
 <script src="app.js"></script>
 <script src="pwa.js"></script>
 </body>
