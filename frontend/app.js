@@ -543,9 +543,9 @@ const Uygulama = {
         a.push({ tip: 'yuru', durakId: bin, baslik: `${durakAd(bin)} durağına yürü`, ayrinti: yuruSecili() ? yuruOzet(yuruSecili()) + (rota.yuruyus.kaynak === 'tahmin' ? ' (tahmini)' : '') : `${mesafeYaz(haversine(rota.bas.enlem, rota.bas.boylam, bd.enlem, bd.boylam))} (kuş uçuşu)` });
       a.push({ tip: 'bekle', durakId: bin, baslik: `${durakAd(bin)} durağında ${x.hat_kodu} hattını bekle`,
         ayrinti: sf ? `${saatYaz(sf.kalkis)} seferi · ${sf.bekleme_dk === 0 ? 'şimdi' : sf.bekleme_dk + ' dk sonra'} · ${dl(bin)}` : 'Önümüzdeki 90 dakikada sefer görünmüyor' });
-      a.push({ tip: 'bin', durakId: bin, baslik: `${x.hat_kodu} hattına bin`, ayrinti: `${hedef(x.hat_kodu, x.yon) || 'son durak'} yönü` });
-      ids.slice(1, -1).forEach((id, k, hepsi) => a.push({ tip: 'gec', durakId: id, baslik: `${durakAd(id)} durağından geç`, ayrinti: `${k + 1}. ara durak (${hepsi.length} içinde) · ${dl(id)}` }));
-      a.push({ tip: 'in', durakId: son, baslik: `${durakAd(son)} durağında in`, ayrinti: `${x.durak_sayisi} durak, yaklaşık ${x.sure_dk} dk sonra · ${dl(son)}` });
+      const dur = x.durak_sayisi;
+      a.push({ tip: 'bin', durakId: bin, baslik: `${x.hat_kodu} hattına bin, ${dur} durak git`, ayrinti: `${hedef(x.hat_kodu, x.yon) || 'son durak'} yönü · yaklaşık ${x.sure_dk} dk · en kalabalık yer %${Math.round(x.en_yuksek_doluluk ?? 0)} (${x.seviye})` });
+      a.push({ tip: 'in', durakId: son, baslik: `${durakAd(son)} durağında in`, ayrinti: dl(son) });
       a.push({ tip: 'var', durakId: son, baslik: 'Vardın', ayrinti: `${durakAd(son)} durağındasın` });
       return a;
     }
