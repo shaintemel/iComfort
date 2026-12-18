@@ -30,7 +30,16 @@ olcumdeki ilk basarili seferle yapilir ve olcum disi bir on cagriyla cache isiti
 ## Tasarim notlari
 - Veritabanina yalnizca `ml_servis` rolu ile baglanir (en az yetki).
 - `fn_sonraki_bos_sefer` cagiran rolun yetkileriyle calisir; ML rolune yalnizca gerekli `hat` okuma yetkisi verilir.
-- `PredictOccupancy`: en yeni kayitli tahmini okur; yoksa `fn_tahmini_doluluk`'a duser; o da yoksa NOT_FOUND.
+- `PredictOccupancy` sirasi:
+  1. **Doluluk modeli (gbr-v1)**: `model/doluluk_gbr_v1.json` varsa `model.js` ile hesaplanir.
+     Tahmin = gecmis ortalama (`mv_durak_saatlik_doluluk`) x modelin ogrendigi saat/gun/ay/tatil/hava orani.
+     Hava girdisi seferin varis saatindeki ilce satiridir (`hava_durumu`, `services/hava-collector` doldurur).
+     Yanitta `percent_without_weather`, `weather_effect_percent`, `weather_condition`, `has_weather` alanlari dolar.
+  2. Model yoksa ya da gecmis ortalama bulunamazsa en yeni kayitli tahmin (`doluluk_tahmini`).
+  3. O da yoksa `fn_tahmini_doluluk`; o da yoksa NOT_FOUND.
+- Model `ml/egit.py` ile gercek Istanbulkart + Open-Meteo verisinden egitilir; dogrulugu (MAE/RMSE)
+  `docs/model-degerlendirme.md`'dedir. `MODEL_KULLAN=0` modeli kapatir.
+- `RecommendTrip` degismedi: `fn_sonraki_bos_sefer` (veritabani) ile calisir.
 - `SIMULATED_NOW` (.env): demo icin "su an" yerine sabit zaman; istekteki `at_time` bunu ezer.
 - 60 saniyelik bellek ici cache (`CACHE_TTL_SN`), her cagrinin gecikmesi loga yazilir.
 - `RecommendTrip`: doluluk esigini uygular, sonra bekleme ve doluluk skoruyla en uygun seferi secer.

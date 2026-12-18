@@ -27,7 +27,10 @@ const API_TABAN = (() => {
 })();
 const DEMO_ZORLA = URL_P.has('demo');
 
-const HAT_RENK = { '34': '#d62839', '14M': '#1c64c8', '12': '#16955a', 'T4': '#7a3fa5' };
+const HAT_RENK = { '34': '#d62839', '14M': '#1c64c8', '12': '#16955a', 'T4': '#7a3fa5',
+  // gerçek veri modu (veri/scripts/uygulamaya_aktar.py): metrobüs varyantları kırmızı tonları
+  '34A': '#b71c2c', '34AS': '#e04a3f', '34B': '#9c1b28', '34BZ': '#f06a4f', '34C': '#c2303b',
+  '34G': '#e8333f', '34Z': '#a3202f', '500T': '#e07b00', '15F': '#16955a' };
 const hatRenk = (k) => HAT_RENK[k] || '#444';
 const SEVIYE_RENK = { 'Boş': 'var(--c-bos)', 'Rahat': 'var(--c-rahat)', 'Kalabalık': 'var(--c-kal)', 'Çok Kalabalık': 'var(--c-cok)', 'Bilinmiyor': 'var(--line)' };
 const seviye = (o) => o == null ? 'Bilinmiyor' : o < 35 ? 'Boş' : o < 60 ? 'Rahat' : o < 85 ? 'Kalabalık' : 'Çok Kalabalık';
@@ -244,7 +247,7 @@ const Uygulama = {
       token: null, kullanici: null, favoriler: [],
       giris: { acik: false, eposta: '', sifre: '', hata: '' },
       analiz: { hava: [], perf: [], hata: '' }, kullanicilar: [], yonetimHata: '',
-      profilYok: false, araclar: [], kayit: false,
+      profilYok: false, araclar: [], kayit: false, modelTahmin: null,
     });
     if (!['yolculuk', 'analiz', 'yonetim'].includes(s.sekme)) s.sekme = 'yolculuk';
 
@@ -304,7 +307,19 @@ const Uygulama = {
           api('GET', `/stops/${s.durakId}/weather`).catch(() => null),
         ]);
         s.seferler = sf; s.hava = hv;
+        modelYukle();
       } catch (e) { s.seferler = []; s.hata = e.message; } finally { s.yukleniyor = false; }
+    }
+    // Önerilen sefer için gRPC modelinin (gbr-v1) tahmini ve öğrenilmiş hava etkisi.
+    // Gateway /predict yoksa (demo) ya da model hava alanı döndürmezse kart değişmez.
+    function modelYukle() {
+      s.modelTahmin = null;
+      const en = s.seferler.find((x) => x.onerilen);
+      if (!en) return;
+      const durakId = s.durakId;
+      api('POST', '/predict', { sefer_id: en.sefer_id, durak_id: durakId })
+        .then((r) => { if (r?.hava && s.durakId === durakId) s.modelTahmin = { ...r, sefer_id: en.sefer_id }; })
+        .catch(() => {});
     }
     function durakSec(id, hatId = null) {
       s.durakId = id; s.hatId = hatId; s.q = ''; s.listeAcik = false;
@@ -484,7 +499,17 @@ const Uygulama = {
         h('span', ayni
           ? `Önümüzdeki 60 dakikada bundan daha rahat bir seçenek görünmüyor.`
           : `İlk gelen ${ilk.hat_kodu} (${saatYaz(ilk.varis_zamani)}) ${oranYaz(ilk.tahmini_oran)} dolu; önerilen sefer ${oranYaz(en.tahmini_oran)}${fark > 0 ? ` — ${fark} puan daha rahat` : ''}${en.ayni_hat ? '' : ' (farklı hat, aynı yöne bakın)'}.`),
+        modelSatiri(en),
       ]);
+    }
+    function modelSatiri(en) {
+      const m = s.modelTahmin;
+      if (!m || m.sefer_id !== en.sefer_id) return null;
+      const e = m.hava.etki_yuzde;
+      const etki = `${e > 0 ? '+' : e < 0 ? '−' : '±'}%${Math.abs(e).toFixed(1).replace('.', ',')}`;
+      return h('span', { class: 'model' }, m.hava.olcum_var
+        ? `Model (${m.model_surumu}): ${oranYaz(m.oran)} · Hava etkisi ${etki} (${m.hava.kosul}; hava normal olsaydı ${oranYaz(m.hava.havasiz_oran)})`
+        : `Model (${m.model_surumu}): ${oranYaz(m.oran)} · Varış saati için hava verisi yok, hava etkisi hesaplanmadı`);
     }
 
     function pano() {

@@ -21,6 +21,13 @@ message PredictResponse {
   double confidence = 2;         // 0-1 arasi guven skoru
   string model_version = 3;      // ornek: xgb-v1.2
   bool from_cache = 4;           // cache'ten mi geldi (gecikme olcumu icin)
+
+  // v1 ekleri (geriye uyumlu: eski istemciler bu alanlari yok sayar)
+  // Yalnizca model (gbr-v1) tahmininde dolu gelir; kayitli tahmin / fn yedeginde 0 ve bos kalir.
+  double percent_without_weather = 5;  // ayni sefer, hava "acik, kuru, ayin ortalama sicakligi" olsaydi
+  double weather_effect_percent = 6;   // modelin ogrendigi hava etkisi, yuzde (or. -4.2 = %4,2 daha bos)
+  string weather_condition = 7;        // or. "Hafif yağmur, 9°C, 2,5 mm"; hava verisi yoksa bos
+  bool has_weather = 8;                // varis saatinde ilce icin hava olcumu/tahmini bulundu mu
 }
 
 message RecommendRequest {

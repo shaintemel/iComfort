@@ -368,6 +368,17 @@ paths:
                   model_surumu: { type: string, nullable: true }
                   onbellek:     { type: boolean, description: Tahmin gRPC önbelleğinden mi geldi }
                   kaynak:       { type: string, enum: [grpc, veritabani] }
+                  hava:
+                    type: object
+                    nullable: true
+                    description: >
+                      Yalnızca model (gbr-v1) tahmininde dolu gelir. Modelin gerçek İstanbulkart ve
+                      Open-Meteo verisinden öğrendiği hava etkisi (docs/model-degerlendirme.md).
+                    properties:
+                      olcum_var:    { type: boolean, description: Varış saatinde ilçe için hava ölçümü/tahmini bulundu mu }
+                      kosul:        { type: string, nullable: true, example: "Hafif yağmur, 9°C, 1,2 mm" }
+                      etki_yuzde:   { type: number, example: -4.5, description: "Havanın doluluğa etkisi, yüzde. Negatif = daha boş." }
+                      havasiz_oran: { type: number, example: 29.3, description: "Hava açık, kuru ve mevsim normalinde olsaydı tahmin (yüzde)." }
         '400': { description: Eksik parametre }
         '503': { description: Tahmin üretilemedi }
 

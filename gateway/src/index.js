@@ -300,6 +300,8 @@ app.post(`${API}/predict`, sar(async (i, y) => {
     const r = await tahminEt({ trip_id: sefer_id, stop_id: durak_id });
     const oran = Number(r.occupancy_percent);
     const s = await sorgu("SELECT durak.fn_doluluk_seviyesi($1) AS seviye", [oran]);
+    // Model (gbr-v1) tahmininde gRPC hava etkisini de döndürür; eski yollarda alanlar boş gelir.
+    const modelli = Number(r.percent_without_weather) > 0;
     return y.json({
       oran,
       seviye: s[0].seviye,
@@ -307,6 +309,12 @@ app.post(`${API}/predict`, sar(async (i, y) => {
       model_surumu: r.model_version,
       onbellek: r.from_cache,
       kaynak: "grpc",
+      hava: modelli ? {
+        olcum_var: Boolean(r.has_weather),
+        kosul: r.weather_condition || null,
+        etki_yuzde: Number(r.weather_effect_percent),
+        havasiz_oran: Number(r.percent_without_weather),
+      } : null,
     });
   } catch (e) {
     // Tahmin servisi yoksa sistem durmaz: fn_tahmini_doluluk geçmiş
@@ -327,6 +335,7 @@ app.post(`${API}/predict`, sar(async (i, y) => {
       model_surumu: null,
       onbellek: false,
       kaynak: "veritabani",
+      hava: null,
     });
   }
 }));

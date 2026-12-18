@@ -4,6 +4,7 @@ const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 const { Pool } = require('pg');
 try { require('dotenv').config(); } catch (_) { /* dotenv opsiyonel */ }
+const dolulukModeli = require('./model');
 
 const PORT = process.env.GRPC_PORT || '50051';
 const CACHE_TTL_MS = (Number(process.env.CACHE_TTL_SN) || 60) * 1000;
@@ -30,6 +31,62 @@ const pool = new Pool({
   password: process.env.PGPASSWORD,
   max: 5,
 });
+
+// ---- doluluk modeli (ml/egit.py -> model/doluluk_gbr_v1.json) ---------------
+const MODEL = dolulukModeli.yukle();
+console.log(MODEL
+  ? `Doluluk modeli yuklendi: ${MODEL.surum} (${MODEL.agaclar.length} agac, egitim ${MODEL.egitim.baslangic}..${MODEL.egitim.bitis})`
+  : 'Doluluk modeli yok ya da MODEL_KULLAN=0: kayitli tahmin / fn_tahmini_doluluk kullanilacak');
+
+// Modelin girdileri: seferin duraga varis ani (yerel saat), gecmis ortalama ve o saatteki ilce havasi.
+// ml_servis rolunun mevcut SELECT yetkileri (07_guvenlik.sql) yeterlidir.
+const MODEL_GIRDI_SQL = `
+  SELECT h.hat_kodu,
+         to_char(v.yerel, 'YYYY-MM-DD')          AS yerel_tarih,
+         extract(hour   FROM v.yerel)::int        AS saat,
+         extract(isodow FROM v.yerel)::int        AS hg,
+         extract(month  FROM v.yerel)::int        AS ay,
+         m.ort_oran::float8                       AS taban,
+         hv.sicaklik_c::float8                    AS sicaklik,
+         hv.yagis_mm::float8                      AS yagis,
+         hv.ruzgar_kmh::float8                    AS ruzgar,
+         hk.kategori::text                        AS kategori,
+         hk.aciklama                              AS aciklama
+    FROM sefer s
+    JOIN hat h        ON h.hat_id = s.hat_id
+    JOIN hat_durak hd ON hd.hat_id = s.hat_id AND hd.yon = s.yon AND hd.durak_id = $2
+    JOIN durak d      ON d.durak_id = $2
+    CROSS JOIN LATERAL (SELECT s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) AS varis) z
+    CROSS JOIN LATERAL (SELECT z.varis AT TIME ZONE 'Europe/Istanbul' AS yerel) v
+    LEFT JOIN mv_durak_saatlik_doluluk m
+           ON m.hat_id = s.hat_id AND m.yon = s.yon AND m.durak_id = $2
+          AND m.gun_tipi = CASE WHEN extract(isodow FROM v.yerel) >= 6 THEN 'hafta_sonu' ELSE 'hafta_ici' END
+          AND m.saat = extract(hour FROM v.yerel)::smallint
+    LEFT JOIN hava_durumu hv ON hv.ilce_id = d.ilce_id AND hv.olcum_zamani = date_trunc('hour', z.varis)
+    LEFT JOIN hava_kosulu hk ON hk.wmo_kodu = hv.wmo_kodu
+   WHERE s.sefer_id = $1`;
+
+async function modelTahmini(tripId, stopId) {
+  if (!MODEL) return null;
+  const r = await pool.query(MODEL_GIRDI_SQL, [tripId, stopId]);
+  const g = r.rows[0];
+  if (!g || g.taban === null) return null;     // gecmis ortalama yoksa eski akisa dus
+  const hava = g.sicaklik === null ? null
+    : { sicaklik: g.sicaklik, yagis: g.yagis || 0, ruzgar: g.ruzgar || 0, kategori: g.kategori };
+  const t = dolulukModeli.tahmin(MODEL, {
+    hatKodu: g.hat_kodu, yerelTarih: g.yerel_tarih, saat: g.saat, hg: g.hg, ay: g.ay, taban: g.taban, hava,
+  });
+  return {
+    occupancy_percent: t.oran,
+    confidence: MODEL.guven,
+    model_version: MODEL.surum,
+    percent_without_weather: t.havasiz,
+    weather_effect_percent: t.havaEtkisi,
+    weather_condition: hava
+      ? `${g.aciklama}, ${Math.round(hava.sicaklik)}°C${hava.yagis > 0 ? `, ${String(hava.yagis).replace('.', ',')} mm` : ''}` : '',
+    has_weather: !!hava,
+  };
+}
 
 // ---- basit bellek ici cache (anahtar: sefer:durak) --------------------------
 const cache = new Map();
@@ -70,7 +127,15 @@ async function predictOccupancy(call, callback) {
   }
 
   try {
-    // en yeni tahmin (ix_tahmin_sefer_durak indeksi bu sorgu icin)
+    // 1) model (gbr-v1): gecmis ortalama x ogrenilmis saat/gun/tatil/hava duzeltmesi
+    const m = await modelTahmini(tripId, stopId);
+    if (m) {
+      cacheSet(key, m);
+      logla('PredictOccupancy', sureMs(t0), `cache=MISS model=${m.model_version} ${key}`);
+      return callback(null, { ...m, from_cache: false });
+    }
+
+    // 2) en yeni kayitli tahmin (ix_tahmin_sefer_durak indeksi bu sorgu icin)
     let r = await pool.query(
       `SELECT tahmini_oran::float8 AS oran, coalesce(guven_skoru, 0)::float8 AS guven, model_surumu
          FROM doluluk_tahmini
@@ -82,7 +147,7 @@ async function predictOccupancy(call, callback) {
       const s = r.rows[0];
       cevap = { occupancy_percent: s.oran, confidence: s.guven, model_version: s.model_surumu };
     } else {
-      // kayitli tahmin yok: gecmis ortalama fonksiyonuna dus
+      // 3) kayitli tahmin yok: gecmis ortalama fonksiyonuna dus
       r = await pool.query('SELECT fn_tahmini_doluluk($1, $2)::float8 AS oran', [tripId, stopId]);
       const oran = r.rows[0] && r.rows[0].oran;
       if (oran === null || oran === undefined) {

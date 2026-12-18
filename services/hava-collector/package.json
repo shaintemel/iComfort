@@ -1,0 +1,15 @@
+{
+  "name": "icomfort-hava-collector",
+  "version": "1.0.0",
+  "description": "Open-Meteo saatlik hava verisini durak.hava_durumu tablosuna yazar (doluluk modelinin hava girdisi)",
+  "main": "hava.js",
+  "scripts": {
+    "start": "node hava.js",
+    "surekli": "node hava.js --surekli"
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "pg": "^8.13.0"
+  }
+}
