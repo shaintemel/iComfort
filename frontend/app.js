@@ -508,8 +508,8 @@ const Uygulama = {
       yerZamani = setTimeout(() => { if (rota.varisQ.trim().length >= 4) yerAra(); }, 900);
     }
     async function yerGetir(q, merkez) {
-      const b = merkez || { enlem: 41.02, boylam: 28.99 };
-      const vb = `&viewbox=${b.boylam - 0.5},${b.enlem + 0.4},${b.boylam + 0.5},${b.enlem - 0.4}`;
+      // Başlangıç seçiliyse arama onun çevresine öncelik verir; yoksa önceliksiz (Türkiye genelinde en önemli eşleşme)
+      const vb = merkez ? `&viewbox=${merkez.boylam - 0.5},${merkez.enlem + 0.4},${merkez.boylam + 0.5},${merkez.enlem - 0.4}` : '';
       const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=tr&accept-language=tr${vb}&q=${encodeURIComponent(q)}`,
         { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
       const j = await r.json();
@@ -1307,7 +1307,7 @@ const Uygulama = {
         h('input', { type: 'search', class: 'bas-ara', placeholder: 'Başlangıç yeri ara… (ör. Turgutlu Garı)', autocomplete: 'off', 'aria-label': 'Başlangıç yeri veya adres ara',
           value: rota.basQ, onInput: (e) => { rota.basQ = e.target.value; basOtomatik(); }, onKeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); basYerAra(); } } }),
         rota.basAraniyor ? h('p', { class: 'note', role: 'status' }, 'Yer aranıyor…') : null,
-        rota.basYerler.length ? h('div', { class: 'sugg yer', role: 'group', 'aria-label': 'Başlangıç yeri sonuçları' }, rota.basYerler.map((y) => h('button', { onClick: () => basYerSec(y) }, [h('span', y.ad), h('small', y.ayrinti)]))) : null,
+        rota.basYerler.length ? h('div', { class: 'sugg yer', role: 'group', 'aria-label': 'Başlangıç yeri sonuçları' }, [h('small', { class: 'yer-baslik' }, 'Başlangıç için yerler (birini seçin)'), ...rota.basYerler.map((y) => h('button', { onClick: () => basYerSec(y) }, [h('span', y.ad), h('small', y.ayrinti)]))]) : null,
         rota.basHata ? h('p', { class: 'err', role: 'status' }, rota.basHata) : null,
         rota.konumHata ? h('p', { class: 'err', role: 'alert' }, rota.konumHata) : null,
         rota.secimModu ? h('p', { class: 'hint', role: 'status' }, rota.secimModu === 'bas' ? 'Haritaya dokunarak başlangıç noktasını seçin.' : 'Haritada bir durağa ya da herhangi bir noktaya dokunun. Hat dışı noktada en yakın duraktan inip yürürsünüz.') : null,
