@@ -1,5 +1,6 @@
 
 // API Gateway — SOA mimarisinin 5. katmanı.
+require("dotenv").config({ path: __dirname + "/../.env" });
 const path = require("path");
 const express = require("express");
 const { sorgu, islem, havuz } = require("./db");
