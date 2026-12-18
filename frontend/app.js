@@ -573,9 +573,8 @@ const Uygulama = {
         y.kaynak === 'tahmin' ? h('p', { class: 'note' }, `Sokak bilgisi alınamadı. Kuş uçuşu mesafeden tahmin: ${yuruOzet(c)}.`) : null,
         sec.length > 1 ? h('div', { class: 'rota-dugmeler', role: 'radiogroup', 'aria-label': 'Yürüyüş seçenekleri' }, sec.map((x, k) =>
           h('button', { class: 'mini', role: 'radio', 'aria-checked': String(k === secNo), 'aria-pressed': String(k === secNo), onClick: () => secYaz(k) }, etiket(x, k)))) : null,
-        c && c.adimlar.length ? h('ol', { class: 'sokak', 'aria-label': 'Sokak sokak yürüyüş' }, c.adimlar.map((a, k) => h('li', { key: k },
-          [h('b', a.eylem), ' · ', a.ad || 'adı olmayan yol', h('small', ` ${a.mesafe_m} m`)]))) : null,
-        h('p', { class: 'note' }, y.kaynak === 'servis' ? 'Sokak bilgisi OpenStreetMap yaya yönlendirmesinden gelir. Sokakların kalabalığı ölçülmediği için yalnızca mesafe ve dönüş sayısı karşılaştırılır.' : 'Gerçek yol yerine tahmin gösteriliyor.'),
+        c && c.adimlar.length && sesVar ? h('button', { class: 'mini', 'aria-pressed': String(rota.okuyor), onClick: () => oku(yuruMetni(c)) }, rota.okuyor ? 'Durdur' : 'Sesli yürüyüş tarifi') : null,
+        h('p', { class: 'note' }, y.kaynak === 'servis' ? 'Dönüş dönüş tarifi sesli olarak okunur. Sokakların kalabalığı ölçülmediği için seçenekler yalnızca mesafe ve dönüş sayısına göre karşılaştırılır.' : 'Gerçek yol yerine tahmin gösteriliyor.'),
       ]);
     }
 
@@ -630,6 +629,11 @@ const Uygulama = {
       }, (e) => { rota.takipHata = e.code === 1 ? 'Konum izni verilmedi, adımları elle ilerletin.' : 'Konum alınamadı, adımları elle ilerletin.'; takipDurdur(); },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     }
+    // Yürüyüşün sokak sokak tarifi yalnızca sesli okunur: "120 metre sonra sağa dön"
+    const yuruMetni = (c) => {
+      const ad = c.adimlar; if (!ad.length) return `Yaklaşık ${c.mesafe_m} metre yürüyün.`;
+      return ad.map((a, k) => (k === 0 ? `${a.ad ? a.ad + ' üzerinde ' : ''}${a.mesafe_m} metre yürüyün.` : `${a.eylem.toLocaleLowerCase('tr')}${a.ad ? ', ' + a.ad : ''}, ${a.mesafe_m} metre yürüyün.`)).join(' ') + ' Varış noktasına ulaştınız.';
+    };
     const adimMetni = (a, i, n) => `${i + 1}. adım, toplam ${n}. ${a.baslik}. ${a.ayrinti}.`;
     function rotaSec(n) {
       rota.seciliNo = rota.seciliNo === n ? -1 : n; rota.adim = 0; takipDurdur(); rota.yuruSon = null; if (rota.seciliNo >= 0) nextTick(yuruSonYukle);
@@ -968,7 +972,7 @@ const Uygulama = {
           h('button', { class: 'btn', disabled: i === ad.length - 1, onClick: () => adimGit(1) }, i === ad.length - 2 ? 'Vardım' : 'Sonraki adım ›')]),
         h('div', { class: 'adim-ek' }, [
           h('button', { class: 'mini', 'aria-pressed': String(rota.takip), onClick: takipDegistir }, rota.takip ? 'Konum takibi açık' : 'Konumuma göre takip et'),
-          sesVar ? h('button', { class: 'mini', 'aria-pressed': String(rota.okuyor), onClick: () => oku(adimMetni(ge, i, ad.length)) }, rota.okuyor ? 'Durdur' : 'Adımı oku') : null]),
+          sesVar ? h('button', { class: 'mini', 'aria-pressed': String(rota.okuyor), onClick: () => oku((ge.tip === 'yuru' ? yuruSecili() : ge.tip === 'yuruSon' ? yuruSonSecili() : null) ? adimMetni(ge, i, ad.length) + ' ' + yuruMetni(ge.tip === 'yuru' ? yuruSecili() : yuruSonSecili()) : adimMetni(ge, i, ad.length)) }, rota.okuyor ? 'Durdur' : 'Adımı oku') : null]),
         rota.takipHata ? h('p', { class: 'err', role: 'alert' }, rota.takipHata) : null,
         h('ol', { class: 'adim-liste', 'aria-label': 'Tüm adımlar' }, ad.map((a, k) => h('li', { key: k, class: [k < i && 'bitti', k === i && 'su-an'] }, [
           h('button', { 'aria-current': k === i ? 'step' : undefined, onClick: () => adimSec(k) }, [
