@@ -353,20 +353,41 @@ const Uygulama = {
         rota.konumHata = `Konumunuz toplu taşıma ağımızın dışında (en yakın durak ${mesafeYaz(en.mesafe_km)} uzakta). Varışı yazarak ya da haritadan seçerseniz yürüyüş rotası verilir.`;
       rotaSifirla();
     }
+    // Konum: en fazla 10 sn içinde gelen en doğru ölçüm kullanılır (≤50 m gelirse hemen). Doğruluk yarıçapı gösterilir.
+    let konumIzleme = null;
     function konumumuKullan() {
       rota.konumHata = ''; rota.secimModu = null;
-      if (!navigator.geolocation) { rota.konumHata = 'Bu tarayıcı konum almayı desteklemiyor. Haritadan başlangıç seçin.'; rota.secimModu = 'bas'; return; }
+      if (!navigator.geolocation) { rota.konumHata = 'Bu tarayıcı konum almayı desteklemiyor. Başlangıç yeri arayın ya da haritadan seçin.'; rota.secimModu = 'bas'; return; }
       rota.konumYukleniyor = true;
-      navigator.geolocation.getCurrentPosition((p) => {
+      let en = null, bitti = false, zaman = null;
+      const bitir = async () => {
+        if (bitti) return; bitti = true; clearTimeout(zaman); if (konumIzleme != null) { navigator.geolocation.clearWatch(konumIzleme); konumIzleme = null; }
         rota.konumYukleniyor = false;
-        const { latitude: lat, longitude: lng } = p.coords;
-        baslangicAyarla(lat, lng, 'Konumunuz', 'konum');
-        if (harita && haversine(lat, lng, 41.02, 28.99) < 60) harita.setView([lat, lng], 14, { animate: !azHareket });
+        if (!en) { rota.konumHata = 'Konum alınamadı. Başlangıç yeri arayın ya da haritadan seçin.'; rota.secimModu = 'bas'; return; }
+        const { latitude: lat, longitude: lng, accuracy: dg } = en.coords;
+        let ad = 'Konumunuz';
+        try { // bulunduğunuz yerin adı, doğru yeri aldığımızı görebilmeniz için
+          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=tr&lat=${lat}&lon=${lng}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
+          const j = await r.json(); const a = j.address || {};
+          const yer = [a.road || a.neighbourhood || a.suburb, a.town || a.city_district || a.city || a.county].filter(Boolean).join(', ');
+          if (yer) ad = `Konumunuz · ${yer}`;
+        } catch { /* adsız devam */ }
+        await baslangicAyarla(lat, lng, ad, 'konum');
+        if (rota.bas) rota.bas.dogruluk = dg;
+        if (dg > 300) rota.konumHata = `Konum yaklaşık alındı (±${Math.round(dg)} m). Bilgisayarlarda konum Wi-Fi/IP'den tahmin edilir; telefonda GPS ile daha doğrudur. Yanlışsa başlangıç yerini arayın ya da haritadan seçin.`;
+        if (harita) harita.setView([lat, lng], dg < 200 ? 16 : 14, { animate: !azHareket });
+      };
+      konumIzleme = navigator.geolocation.watchPosition((p) => {
+        if (!en || p.coords.accuracy < en.coords.accuracy) en = p;
+        if (p.coords.accuracy <= 50) bitir();
       }, (e) => {
+        if (en) { bitir(); return; }
+        bitti = true; clearTimeout(zaman); if (konumIzleme != null) { navigator.geolocation.clearWatch(konumIzleme); konumIzleme = null; }
         rota.konumYukleniyor = false;
-        rota.konumHata = e.code === 1 ? 'Konum izni verilmedi. Haritadan başlangıç seçebilirsiniz.' : 'Konum alınamadı. Haritadan başlangıç seçebilirsiniz.';
+        rota.konumHata = e.code === 1 ? 'Konum izni verilmedi. Başlangıç yeri arayın ya da haritadan seçin.' : 'Konum alınamadı. Başlangıç yeri arayın ya da haritadan seçin.';
         rota.secimModu = 'bas';
-      }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+      }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+      zaman = setTimeout(bitir, 10000);
     }
     function durakBaslangic(id) { const d = s.duraklar.find((x) => x.durak_id === id); if (d) baslangicAyarla(d.enlem, d.boylam, d.durak_adi, 'durak', id); }
     function basDurakSec(id) { rota.basDurakId = id; yuruyusYukle(); rotaSifirla(); }
@@ -1030,6 +1051,7 @@ const Uygulama = {
       const yy = secili.value?.tip === 'yuruyus';
       const bd = yy ? null : d(rota.basDurakId), vd = d(rota.varisNokta && secili.value ? secili.value.inis_durak_id : rota.varisId);
       if (rota.bas && rota.bas.kaynak !== 'durak') {
+        if (rota.bas.dogruluk > 30) L.circle([rota.bas.enlem, rota.bas.boylam], { ...ip, radius: rota.bas.dogruluk, color: '#1c64c8', weight: 1, fillColor: '#1c64c8', fillOpacity: 0.12 }).addTo(rotaKatmani);
         L.circleMarker([rota.bas.enlem, rota.bas.boylam], { ...ip, radius: 9, color: '#fff', weight: 3, fillColor: '#1c64c8', fillOpacity: 1 })
           .bindTooltip(rota.bas.ad, { className: 'stoplabel', direction: 'top', offset: [0, -8] }).addTo(rotaKatmani);
         const yg = yy ? null : yuruSecili()?.geo;
