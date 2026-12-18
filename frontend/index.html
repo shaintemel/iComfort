@@ -192,6 +192,27 @@ th{font-size:13px;color:var(--muted);font-weight:600}
 .yazi button:disabled{opacity:.4;cursor:default}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
 
+/* Rota sonuç bloğu ve adım adım yol tarifi */
+.rbloku{border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--soft);display:grid;gap:8px}
+.rbloku h3{margin:0;font-size:18px}.rbloku .note{margin:0;color:var(--muted);font-size:13px}
+.rkart-ana{grid-template-columns:auto minmax(0,1fr) auto}
+.rk-top{text-align:right;line-height:1}.rk-top b{font-size:24px}.rk-top small{display:block;color:var(--muted);font-size:12px}
+.rk-dol{grid-column:1/-1}
+.adimlar{padding:4px 12px 14px;display:grid;gap:10px}
+.simdi{background:var(--sign);color:var(--sign-ink);border-radius:12px;padding:14px 16px;display:grid;gap:4px}
+.simdi small{font-size:13px;font-weight:600;opacity:.8}.simdi strong{font-size:21px;line-height:1.2}.simdi span{font-size:15px}
+.adim-dugme{display:grid;grid-template-columns:auto 1fr;gap:8px}
+.adim-dugme .btn{min-height:52px;font-size:17px}
+.adim-ek{display:flex;gap:6px;flex-wrap:wrap}
+.adim-liste{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.adim-liste button{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:10px;align-items:start;width:100%;text-align:left;border:0;background:transparent;border-radius:10px;padding:8px;min-height:48px}
+.adim-liste .no{display:grid;place-items:center;width:2em;height:2em;border-radius:50%;border:2px solid var(--line);font-weight:800;font-size:14px}
+.adim-liste .ad strong{display:block;font-size:16px;line-height:1.25}.adim-liste small{color:var(--muted);font-size:13px}
+.adim-liste li.su-an button{background:var(--panel);box-shadow:inset 5px 0 0 var(--sign);outline:2px solid var(--ink);outline-offset:-2px}
+.adim-liste li.su-an .no{background:var(--sign);color:var(--sign-ink);border-color:var(--ink)}
+.adim-liste li.bitti .no{background:var(--c-bos);border-color:var(--c-bos);color:#fff}
+.adim-liste li.bitti strong{text-decoration:line-through;text-decoration-thickness:1px;opacity:.65}
+
 .acik-karo{filter:grayscale(.85) contrast(.9) brightness(1.04)}
 .koyu-karo{filter:invert(1) hue-rotate(180deg) grayscale(.8) brightness(.85) contrast(.9)}
 
