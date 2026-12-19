@@ -35,12 +35,14 @@ Arayüzde sesli okuma, mikrofonla varış söyleme, klavyeyle kullanım ve yazı
 ## Mimari
 
 ```
-6  Sunum Katmanı        frontend/       Vue 3 + Leaflet harita
-5  Entegrasyon          backend/        Node.js Express REST/JSON API + JWT
-4  Orkestrasyon         backend/        Sefer, hava durumu ve tahmin akışı
-3  Dışa Açılan Servis   (planlanan)     SOAP sefer servisi, gRPC tahmin servisi
-2  Servis Bileşenleri   (planlanan)     Veri temizleme ve ML modeli
-1  Veri / Operasyonel   db/             PostgreSQL
+6  Sunum Katmanı        frontend/                 Vue 3 + Leaflet harita
+5  Entegrasyon          gateway/                  API Gateway: REST/JSON + JWT, gRPC istemcisi, Swagger (/docs)
+4  Orkestrasyon         backend/                  Sefer, hava durumu ve tahmin akışı
+3  Dışa Açılan Servis   services/soap-api/        SOAP/WSDL durak servisi (port 8081)
+                        services/grpc-server/     gRPC doluluk tahmin servisi (port 50051)
+2  Servis Bileşenleri   services/iett-collector/  İETT SOAP istemcisi: canlı araç konumu toplayıcı
+                        (planlanan)               Veri temizleme ve ML modeli
+1  Veri / Operasyonel   db/                       PostgreSQL
 ```
 
 İş kuralları veritabanında (view, fonksiyon, prosedür) tutulur. API yalnızca kimlik doğrular, parametreleri kontrol eder ve isteği veritabanına iletir.
@@ -79,23 +81,37 @@ frontend/
 
 Gereksinimler: **PostgreSQL 15+** (16 ile test edildi) ve **Node.js 18+**.
 
-```bash
-# 1) Veritabanı
-createdb icomfort
+Veritabanı rollerinin parolaları depoda tutulmaz; kurulum sırasında ortam değişkenlerinden okunur (`db/19_rol_parolalari.sql`). Verilmeyen rol parolasız kalır ve giriş yapamaz.
+
+**Windows (PowerShell):**
+
+```powershell
+# 1) Veritabanı. Parolaları kendiniz belirleyin; aynılarını aşağıdaki .env dosyalarına yazacaksınız.
+$env:ICOMFORT_PAROLA_GATEWAY = "kendi-parolaniz"   # gateway_app (gateway)
+$env:ICOMFORT_PAROLA_ML      = "baska-bir-parola"  # ml_servis (gRPC sunucusu)
+createdb -U postgres icomfort
 cd db
-psql -d icomfort -f kurulum.sql
+psql -U postgres -d icomfort -f kurulum.sql
 
-# 2) Testler (isteğe bağlı): her isteri çalıştırıp sonucunu gösterir
-psql -d icomfort -f 09_testler.sql
+# 2) Testler (isteğe bağlı)
+psql -U postgres -d icomfort -f 09_testler.sql
+psql -U postgres -d icomfort -f 16_roles_test.sql
 
-# 3) API
-cd ../backend
-cp .env.example .env      # şifreleri ve JWT_SECRET değerini düzenleyin
+# 3) API Gateway (arayüzü de sunar)
+cd ..\gateway
+copy .env.example .env    # PGPASSWORD = ICOMFORT_PAROLA_GATEWAY, JWT_SECRET = aşağıdaki komutun çıktısı
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 npm install
-npm start                 # http://localhost:3000
+node src\index.js        # http://localhost:8080
 ```
 
-Arayüze `http://localhost:3000` adresinden erişilir. API'ye ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve veritabanından alınmış örnek veriyle çalışır. `frontend/index.html` dosyası doğrudan bir statik sunucuda da açılabilir.
+Linux/macOS'ta `$env:AD = "..."` yerine `export AD=...`, `copy` yerine `cp` kullanılır.
+
+Var olan bir veritabanında parola değiştirmek için ortam değişkenini verip yalnızca `psql -U postgres -d icomfort -f 19_rol_parolalari.sql` çalıştırmak yeterlidir.
+
+Arayüz `http://localhost:8080`, API sözleşmesi `http://localhost:8080/docs` adresindedir. `JWT_SECRET` tanımlı değilse ya da 32 karakterden kısaysa gateway başlamaz (kodda yedek anahtar yoktur). Gateway'e ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve örnek veriyle çalışır.
+
+Gateway çalışırken tüm uçları ve hata durumlarını tek komutla denemek için: `node test/uclar.js` (gateway klasöründe).
 
 > **Not:** Duraklar gerçek İstanbul konumlarına yakındır. Hatlar, araçlar, yolcu sayımları ve hava durumu ise **sentetik** veridir ve kurulum anına göre son 28 gün için üretilir. İETT ve Open-Meteo entegrasyonu tamamlandığında bu veriler gerçek kaynaklarla değiştirilecektir.
 
