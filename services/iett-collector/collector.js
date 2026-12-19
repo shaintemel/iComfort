@@ -1,4 +1,6 @@
 // İETT canlı araç konumlarını toplar, veritabanına yazar.
+// Bağlantı bilgileri (PGHOST, PGUSER, PGPASSWORD...) bu klasördeki .env dosyasından.
+require("dotenv").config({ path: __dirname + "/.env", quiet: true });
 const { Pool } = require("pg");
 
 const UC_NOKTA = "https://api.ibb.gov.tr/iett/FiloDurum/SeferGerceklesme.asmx";

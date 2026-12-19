@@ -2,6 +2,8 @@
 // GetFiloAracKonum_json tüm filoyu döndürür (~7000 araç, ~1 MB, ~9 sn).
 // Hat bilgisi içermediği için toplama kaynağı DEĞİL; yalnızca kimlik eşlemesi
 // için günde bir kez çağrılır.
+// Bağlantı bilgileri (PGHOST, PGUSER, PGPASSWORD...) bu klasördeki .env dosyasından.
+require("dotenv").config({ path: __dirname + "/.env", quiet: true });
 const { Pool } = require("pg");
 
 const UC_NOKTA = "https://api.ibb.gov.tr/iett/FiloDurum/SeferGerceklesme.asmx";
