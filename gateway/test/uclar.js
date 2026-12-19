@@ -8,6 +8,10 @@
 const TABAN = (process.argv[2] ?? `http://localhost:${process.env.PORT || 8080}`).replace(/\/$/, "") + "/api/v1";
 
 const sonuclar = [];
+// Veri eksikliği yüzünden denenemeyen istek: hata sayılmaz, nedeni yazılır.
+function atla(ad, istek, neden) {
+  sonuclar.push({ tamam: true, atlandi: true, ad, istek, beklenen: "-", durum: "-", ozet: `ATLANDI: ${neden}` });
+}
 async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) {
   const basliklar = {};
   if (govde !== undefined || hamGovde !== undefined) basliklar["Content-Type"] = "application/json";
@@ -65,11 +69,17 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) 
   await dene("Canlı araçlar (son 30 dk)", 200, "GET", "/live/vehicles");
 
   // --- tahmin
-  await dene("Tahmin", 200, "POST", "/predict", { govde: { sefer_id: seferId, durak_id: durakId } });
+  const seferYok = "yaklaşan sefer yok, örnek veri eski (seferleri yenileyin)";
+  if (seferId) {
+    await dene("Tahmin", 200, "POST", "/predict", { govde: { sefer_id: seferId, durak_id: durakId } });
+    await dene("Tahmin, olmayan durak", 404, "POST", "/predict", { govde: { sefer_id: seferId, durak_id: 99999 } });
+  } else {
+    atla("Tahmin", "POST /predict", seferYok);
+    atla("Tahmin, olmayan durak", "POST /predict", seferYok);
+  }
   await dene("Tahmin, olmayan sefer", 404, "POST", "/predict", { govde: { sefer_id: 99999999, durak_id: durakId } });
-  await dene("Tahmin, olmayan durak", 404, "POST", "/predict", { govde: { sefer_id: seferId, durak_id: 99999 } });
   await dene("Tahmin, harf kimlik", 400, "POST", "/predict", { govde: { sefer_id: "abc", durak_id: durakId } });
-  await dene("Tahmin, eksik alan", 400, "POST", "/predict", { govde: { sefer_id: seferId } });
+  await dene("Tahmin, eksik alan", 400, "POST", "/predict", { govde: { sefer_id: 1 } });
   await dene("Tahmin, bozuk JSON", 400, "POST", "/predict", { hamGovde: "{sefer_id:" });
   await dene("Öneri", [200, 404], "GET", `/recommend?stop_id=${durakId}&hat_kodu=${encodeURIComponent(hatKodu)}&esik=150`);
   await dene("Öneri, olmayan hat", 404, "GET", `/recommend?stop_id=${durakId}&hat_kodu=YOKHAT`);
@@ -103,9 +113,12 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) 
   console.log(`${gen("", 2)} ${gen("Durum", 34)} ${gen("İstek", 52)} ${gen("Bekl.", 7)} ${gen("Gelen", 6)} Yanıt`);
   console.log("-".repeat(150));
   for (const r of sonuclar)
-    console.log(`${r.tamam ? "OK" : "!!"} ${gen(r.ad, 34)} ${gen(r.istek, 52)} ${gen(r.beklenen, 7)} ${gen(r.durum, 6)} ${r.ozet ?? ""}`);
+    console.log(`${r.atlandi ? "--" : r.tamam ? "OK" : "!!"} ${gen(r.ad, 34)} ${gen(r.istek, 52)} ${gen(r.beklenen, 7)} ${gen(r.durum, 6)} ${r.ozet ?? ""}`);
   const hatali = sonuclar.filter((r) => !r.tamam).length;
-  console.log(`\n${sonuclar.length} istek, ${sonuclar.length - hatali} beklendiği gibi, ${hatali} farklı.` +
+  const atlanan = sonuclar.filter((r) => r.atlandi).length;
+  const denenen = sonuclar.length - atlanan;
+  console.log(`\n${denenen} istek, ${denenen - hatali} beklendiği gibi, ${hatali} farklı` +
+    (atlanan ? `, ${atlanan} atlandı (veri eksik).` : ".") +
     (saglik ? `  gRPC: ${saglik.grpc ? "açık" : "kapalı (tahmin ve öneri veritabanından)"}` : ""));
   process.exitCode = hatali ? 1 : 0;
 })();
