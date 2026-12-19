@@ -9,6 +9,8 @@ info:
     tek giriş noktası. Kimlik doğrulama JWT ile yapılır.
 
 servers:
+  - url: /api/v1
+    description: Bu sunucu (yerel ya da yayındaki adres)
   - url: http://localhost:8080/api/v1
     description: Geliştirme
 
@@ -368,21 +370,30 @@ paths:
                   model_surumu: { type: string, nullable: true }
                   onbellek:     { type: boolean, description: Tahmin gRPC önbelleğinden mi geldi }
                   kaynak:       { type: string, enum: [grpc, veritabani] }
-        '400': { description: Eksik parametre }
-        '503': { description: Tahmin üretilemedi }
+        '400':
+          description: sefer_id veya durak_id eksik ya da pozitif tamsayı değil; gövde geçerli JSON değil
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: sefer_id ve durak_id pozitif tamsayı olmalı } } }
+        '404':
+          description: Sefer yok, durak yok ya da durak bu seferin güzergâhında değil
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Sefer bulunamadı } } }
+        '503':
+          description: Ne gRPC servisine ne veritabanına ulaşılabiliyor
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Veritabanına ulaşılamıyor } } }
 
   /recommend:
     get:
       tags: [tahmin]
-      summary: Doluluk eşiğinin altındaki ilk seferi öner (gRPC)
+      summary: Doluluk eşiğinin altındaki ilk seferi öner (gRPC, yoksa veritabanı)
       description: >
         Üye 3'ün gRPC servisindeki RecommendTrip metodunu çağırır.
-        Servis erişilemezse 503 döner.
+        Servise ulaşılamazsa gRPC sunucusunun kullandığı aynı veritabanı
+        fonksiyonuna (fn_sonraki_bos_sefer) düşer; iki yol aynı seferi önerir.
+        kaynak alanı hangisinin kullanıldığını söyler.
       security: []
       parameters:
         - { name: stop_id,  in: query, required: true,  schema: { type: integer } }
         - { name: hat_kodu, in: query, required: true,  schema: { type: string, example: '34' } }
-        - { name: esik,     in: query, required: false, schema: { type: number, default: 70 }, description: Kabul edilen en yüksek doluluk yüzdesi }
+        - { name: esik,     in: query, required: false, schema: { type: number, default: 70, minimum: 0, maximum: 150 }, description: Kabul edilen en yüksek doluluk yüzdesi }
       responses:
         '200':
           description: Önerilen sefer
@@ -395,10 +406,16 @@ paths:
                   bekleme_dk:   { type: integer }
                   tahmini_oran: { type: number, minimum: 0, maximum: 150, description: "Yüzde. 100 üstü kapasite aşımı demektir." }
                   hat_kodu:     { type: string }
-                  kaynak:       { type: string, enum: [grpc] }
-        '400': { description: Eksik parametre }
-        '404': { description: Hat bulunamadı ya da eşiğin altında sefer yok }
-        '503': { description: Tahmin servisi erişilemez }
+                  kaynak:       { type: string, enum: [grpc, veritabani] }
+        '400':
+          description: stop_id pozitif tamsayı değil, hat_kodu eksik ya da esik 0-150 dışında
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: esik 0 ile 150 arasında olmalı } } }
+        '404':
+          description: Hat yok, durak yok ya da eşiğin altında sefer yok
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Hat bulunamadı } } }
+        '503':
+          description: Ne gRPC servisine ne veritabanına ulaşılabiliyor
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Veritabanına ulaşılamıyor } } }
 
   /favorites:
     get:
@@ -445,6 +462,15 @@ components:
       bearerFormat: JWT
 
   schemas:
+
+    Hata:
+      type: object
+      description: >
+        Tüm hata yanıtlarının biçimi. Genel eşleme: geçersiz girdi 400,
+        oturum yok 401, yetki yok 403, kayıt yok 404, çakışma 409,
+        veritabanına ulaşılamıyor 503, sorgu zaman aşımı 504.
+      properties:
+        hata: { type: string, example: Geçersiz parametre biçimi }
 
     Durak:
       type: object
