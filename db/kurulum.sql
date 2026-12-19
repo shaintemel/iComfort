@@ -1,5 +1,6 @@
 -- Tüm veritabanını sırayla kurar.
 -- Kullanım:  createdb icomfort
+--            (parolalar için önce ICOMFORT_PAROLA_* ortam değişkenleri, bkz. 19_rol_parolalari.sql)
 --            psql -d icomfort -f kurulum.sql
 \set ON_ERROR_STOP on
 \echo '>> 01 Şema ve tablolar'
@@ -31,6 +32,8 @@
 \i 12_konum_yetki.sql
 \echo '>> 17 Gateway analiz ve yönetim okuma yetkisi'
 \i 17_gateway_okuma.sql
+\echo '>> 19 Rol parolaları (ortam değişkenlerinden)'
+\i 19_rol_parolalari.sql
 
 -- 13 (performans ölçümü), 14 (indeksler) ve 18 (sentetik dolgu) bilinçli
 -- olarak burada DEĞİLDİR. İndeksler kurulumla birlikte oluşturulsaydı
