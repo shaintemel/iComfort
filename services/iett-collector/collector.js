@@ -9,7 +9,15 @@ const TUR_ARALIGI_MS   = 5 * 60 * 1000;   // normal ritim
 const GERI_CEKILME_MS  = 30 * 60 * 1000;  // servis reddediyorsa seyrek dene
 const HATLAR_ARASI_MS  = 1500;
 
-const havuz = new Pool();
+// Bağlantı 5 sn'de kurulamazsa tur o hat için hata alır, asılı kalmaz.
+const havuz = new Pool({ connectionTimeoutMillis: 5000 });
+
+// Havuzda boşta bekleyen bağlantı koparsa (veritabanı yeniden başladı) pg bir
+// "error" olayı yayar; dinleyen olmazsa Node süreci kapanır. Kopan bağlantı
+// havuzdan zaten atılır, sonraki tur yenisini açar.
+havuz.on("error", (hata) => {
+  console.log(`[havuz] bosta bekleyen baglanti koptu: ${hata.code ?? "-"} ${hata.message}`);
+});
 const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
 let ardArdaHataliTur = 0;
 
@@ -106,9 +114,11 @@ async function tur() {
 
   if (basarili === 0) {
     ardArdaHataliTur++;
+    // Bekleme süresi aşağıdaki setTimeout ile aynı kuraldan hesaplanır.
+    const sonrakiDk = (ardArdaHataliTur >= 2 ? GERI_CEKILME_MS : TUR_ARALIGI_MS) / 60000;
     console.log(
-      `[${damga}] tur basarisiz (${ardArdaHataliTur}. kez). ` +
-      `Servis reddediyor, ${GERI_CEKILME_MS / 60000} dk sonra tekrar denenecek.\n`
+      `[${damga}] tur basarisiz (${ardArdaHataliTur}. kez), ${sonrakiDk} dk sonra tekrar denenecek.` +
+      (ardArdaHataliTur >= 2 ? " Servis ust uste reddediyor, seyrek deneniyor." : "") + "\n"
     );
   } else {
     if (ardArdaHataliTur > 0) console.log(`[${damga}] servis geri geldi.`);
