@@ -64,6 +64,36 @@ RESET ROLE;
 
 SET ROLE gateway_app;
 SELECT 'gateway' AS rol, count(*) AS v_hat_durak_sirasi FROM v_hat_durak_sirasi;
+DO $$
+DECLARE
+    v_baslangic integer;
+    v_varis integer;
+    v_zaman timestamptz;
+BEGIN
+    SELECT durak_id INTO v_baslangic FROM durak.durak WHERE durak_kodu = 'KDK04';
+    SELECT durak_id INTO v_varis FROM durak.durak WHERE durak_kodu = 'KDK02';
+    SELECT s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) - interval '1 minute'
+      INTO v_zaman
+    FROM durak.sefer s
+    JOIN durak.hat h ON h.hat_id = s.hat_id AND h.hat_kodu = '14M'
+    JOIN durak.hat_durak hd ON hd.hat_id = s.hat_id AND hd.yon = s.yon
+                           AND hd.durak_id = v_baslangic
+    WHERE s.durum IN ('planlandi', 'yolda')
+      AND s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) >= now()
+    ORDER BY s.planlanan_kalkis
+    LIMIT 1;
+
+    IF v_zaman IS NULL
+       OR NOT EXISTS (SELECT 1 FROM durak.fn_rota_dogrudan(v_baslangic, v_varis, v_zaman, 5))
+       OR NOT EXISTS (SELECT 1 FROM durak.fn_rota_aktarmali(
+           v_baslangic,
+           (SELECT durak_id FROM durak.durak WHERE durak_kodu = 'BKR01'),
+           v_zaman,
+           3)) THEN
+        RAISE EXCEPTION 'Gateway rolü rota fonksiyonlarını çağıramadı';
+    END IF;
+    RAISE NOTICE '  [OK] gateway_app iki rota fonksiyonunu da çağırabilir';
+END $$;
 DO $$ BEGIN
     PERFORM * FROM durak.v_tahmin_gerceklesen LIMIT 1;
     RAISE NOTICE '  [BAŞARISIZ] gateway model başarım verisini okudu';
@@ -73,6 +103,59 @@ RESET ROLE;
 
 SET ROLE ml_servis;
 SELECT 'ml_servis' AS rol, fn_doluluk_orani((SELECT min(sefer_id) FROM durak.sefer WHERE durum = 'tamamlandi')) AS ilk_tamamlanan_sefer_doluluk;
+DO $$
+DECLARE
+    v_durak integer;
+    v_hat integer;
+    v_zaman timestamptz;
+    v_sefer_id bigint;
+    v_sefer_once bigint;
+    v_sefer_sonra bigint;
+    v_alternatif_once bigint[];
+    v_alternatif_sonra bigint[];
+    v_tahmin_once numeric;
+    v_tahmin_sonra numeric;
+BEGIN
+    SELECT hd.durak_id, s.hat_id, s.sefer_id,
+           s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) - interval '1 minute'
+      INTO v_durak, v_hat, v_sefer_id, v_zaman
+    FROM durak.sefer s
+    JOIN durak.hat_durak hd ON hd.hat_id = s.hat_id AND hd.yon = s.yon
+    WHERE s.durum IN ('planlandi', 'yolda')
+      AND s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) >= now()
+      AND durak.fn_tahmini_doluluk(s.sefer_id, hd.durak_id) IS NOT NULL
+    ORDER BY s.planlanan_kalkis
+    LIMIT 1;
+
+    IF v_durak IS NULL THEN
+        RAISE EXCEPTION 'pg_temp testi için yaklaşan örnek sefer yok';
+    END IF;
+
+    SELECT sefer_id INTO v_sefer_once
+    FROM durak.fn_sonraki_bos_sefer(v_durak, v_hat, 150, v_zaman, 120);
+    SELECT array_agg(sefer_id ORDER BY sefer_id) INTO v_alternatif_once
+    FROM durak.fn_alternatif_seferler(v_durak, v_hat, v_zaman, 120);
+    SELECT durak.fn_tahmini_doluluk(v_sefer_id, v_durak) INTO v_tahmin_once;
+    IF v_sefer_once IS NULL OR v_tahmin_once IS NULL THEN
+        RAISE EXCEPTION 'pg_temp testi için tahminli bir sonraki sefer bulunamadı';
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.sefer;
+    CREATE TEMP TABLE sefer (LIKE durak.sefer INCLUDING DEFAULTS);
+
+    SELECT sefer_id INTO v_sefer_sonra
+    FROM durak.fn_sonraki_bos_sefer(v_durak, v_hat, 150, v_zaman, 120);
+    SELECT array_agg(sefer_id ORDER BY sefer_id) INTO v_alternatif_sonra
+    FROM durak.fn_alternatif_seferler(v_durak, v_hat, v_zaman, 120);
+    SELECT durak.fn_tahmini_doluluk(v_sefer_id, v_durak) INTO v_tahmin_sonra;
+
+    IF v_sefer_sonra IS DISTINCT FROM v_sefer_once
+       OR v_alternatif_sonra IS DISTINCT FROM v_alternatif_once
+       OR v_tahmin_sonra IS DISTINCT FROM v_tahmin_once THEN
+        RAISE EXCEPTION 'Geçici sefer tablosu gerçek tabloyu gölgeledi';
+    END IF;
+    RAISE NOTICE '  [OK] ml_servis geçici sefer tablosu oluştursa da fonksiyon sonuçları değişmedi';
+END $$;
 RESET ROLE;
 
 \echo '=================================================================='
