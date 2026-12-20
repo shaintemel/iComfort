@@ -426,6 +426,79 @@ app.get(`${API}/recommend`, sar(async (i, y) => {
   });
 }));
 
+// --- Rota: iki durak arası (önce doğrudan, yoksa tek aktarmalı) --------
+// İş kuralı veritabanında (fn_rota_dogrudan, fn_rota_aktarmali); burada
+// yalnızca girdi doğrulanır ve sonuç arayüzün beklediği biçime çevrilir.
+app.get(`${API}/routes`, sar(async (i, y) => {
+  const from = pozitifTamsayi(i.query.from);
+  const to   = pozitifTamsayi(i.query.to);
+  if (!from || !to) {
+    return y.status(400).json({ hata: "from ve to pozitif tamsayı (durak_id) olmalı" });
+  }
+  if (from === to) {
+    return y.status(400).json({ hata: "Başlangıç ve varış aynı durak olamaz" });
+  }
+  let zaman = new Date();
+  if (i.query.at !== undefined) {
+    zaman = new Date(i.query.at);
+    if (Number.isNaN(zaman.getTime())) {
+      return y.status(400).json({ hata: "at geçerli bir ISO tarih olmalı (örn. 2026-12-22T08:10:00+03:00)" });
+    }
+  }
+
+  const [k] = await sorgu(
+    `SELECT EXISTS (SELECT 1 FROM durak.durak WHERE durak_id = $1) AS bas,
+            EXISTS (SELECT 1 FROM durak.durak WHERE durak_id = $2) AS varis`,
+    [from, to]
+  );
+  if (!k.bas)   return y.status(404).json({ hata: "Başlangıç durağı bulunamadı" });
+  if (!k.varis) return y.status(404).json({ hata: "Varış durağı bulunamadı" });
+
+  const dogrudan = await sorgu(
+    `SELECT * FROM durak.fn_rota_dogrudan($1, $2, $3)`,
+    [from, to, zaman]
+  );
+  if (dogrudan.length > 0) {
+    return y.json(dogrudan.map((r) => ({
+      tip: "dogrudan",
+      hat_kodu: r.hat_kodu,
+      yon: r.yon,
+      binis_durak_id: r.binis_durak_id,
+      inis_durak_id: r.inis_durak_id,
+      durak_sayisi: r.durak_sayisi,
+      sure_dk: r.sure_dk,
+      // Fonksiyon yalnızca yaklaşan seferi olan hatları döndürür; boş
+      // gelme ihtimaline karşı yine de korunur.
+      sonraki_sefer: r.sefer_id == null ? null : {
+        sefer_id: Number(r.sefer_id),
+        kalkis: r.kalkis,
+        bekleme_dk: r.bekleme_dk,
+      },
+      en_yuksek_doluluk: r.en_yuksek_doluluk == null ? null : Number(r.en_yuksek_doluluk),
+      seviye: r.seviye,
+      doluluk_profili: r.doluluk_profili ?? [],
+    })));
+  }
+
+  // Doğrudan hat yoksa tek aktarmalı rotalar; alan adları fonksiyonunkilerle aynı.
+  const aktarmali = await sorgu(
+    `SELECT * FROM durak.fn_rota_aktarmali($1, $2, $3)`,
+    [from, to, zaman]
+  );
+  y.json(aktarmali.map((r) => ({
+    tip: "aktarmali",
+    hat1_kodu: r.hat1_kodu,
+    hat2_kodu: r.hat2_kodu,
+    aktarma_durak_id: r.aktarma_durak_id,
+    aktarma_durak_adi: r.aktarma_durak_adi,
+    toplam_sure_dk: r.toplam_sure_dk,
+    aktarma_bekleme_dk: r.aktarma_bekleme_dk,
+    en_yuksek_doluluk: r.en_yuksek_doluluk == null ? null : Number(r.en_yuksek_doluluk),
+    seviye: r.seviye,
+    ayrintilar: r.ayrintilar ?? [],
+  })));
+}));
+
 // --- Hata -> HTTP eşlemesi ------------------------------------------
 // Veritabanına hiç ulaşılamıyorsa (kapalı, parola yanlış, ağ yok) 503.
 const BAGLANTI_HATASI = new Set([
