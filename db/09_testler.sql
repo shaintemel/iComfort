@@ -58,6 +58,188 @@ FROM fn_alternatif_seferler(
         (SELECT hat_id FROM hat WHERE hat_kodu='34'),
         now(), 45);
 
+\echo '-- fn_sefer_puani: bekleme + 0.3 * doluluk; düşük puan daha iyi'
+SELECT fn_sefer_puani(10, 20) AS ortak_puan;
+
+\echo '-- Doğrudan rota: canlı örnekten geçerli durak çifti seçilir'
+DO $$
+DECLARE
+    v_baslangic integer;
+    v_varis integer;
+    v_zaman timestamptz;
+    v_sonuc record;
+BEGIN
+    SELECT hd1.durak_id, hd2.durak_id,
+           s.planlanan_kalkis + make_interval(mins => hd1.ort_varis_dk) - interval '1 minute'
+      INTO v_baslangic, v_varis, v_zaman
+    FROM sefer s
+    JOIN hat_durak hd1 ON hd1.hat_id = s.hat_id AND hd1.yon = s.yon
+    JOIN hat_durak hd2 ON hd2.hat_id = hd1.hat_id AND hd2.yon = hd1.yon
+                      AND hd1.sira_no < hd2.sira_no
+    WHERE s.durum IN ('planlandi', 'yolda')
+      AND s.planlanan_kalkis + make_interval(mins => hd1.ort_varis_dk) >= now()
+    ORDER BY s.planlanan_kalkis, hd1.sira_no
+    LIMIT 1;
+
+    IF v_baslangic IS NULL THEN
+        RAISE EXCEPTION 'Doğrudan rota testi için yaklaşan örnek sefer yok';
+    END IF;
+
+    SELECT * INTO v_sonuc
+    FROM fn_rota_dogrudan(v_baslangic, v_varis, v_zaman, 5)
+    LIMIT 1;
+
+    IF v_sonuc.sefer_id IS NULL
+       OR v_sonuc.durak_sayisi < 1
+       OR v_sonuc.sure_dk < 1
+       OR jsonb_array_length(v_sonuc.doluluk_profili) <> v_sonuc.durak_sayisi + 1 THEN
+        RAISE EXCEPTION 'Geçerli rota veya durak doluluk profili dönmedi';
+    END IF;
+    RAISE NOTICE '  [OK] doğrudan rota: sefer %, % durak, % dakika',
+        v_sonuc.sefer_id, v_sonuc.durak_sayisi, v_sonuc.sure_dk;
+
+    IF EXISTS (SELECT 1 FROM fn_rota_dogrudan(v_baslangic, v_baslangic, v_zaman, 5)) THEN
+        RAISE EXCEPTION 'Aynı başlangıç ve varış durağı rota döndürdü';
+    END IF;
+    IF EXISTS (SELECT 1 FROM fn_rota_dogrudan(-1, v_varis, v_zaman, 5)) THEN
+        RAISE EXCEPTION 'Olmayan durak rota döndürdü';
+    END IF;
+    IF EXISTS (SELECT 1 FROM fn_rota_dogrudan(v_baslangic, v_varis, '2100-01-01+03', 5)) THEN
+        RAISE EXCEPTION 'Sefer olmayan ileri tarih için rota döndü';
+    END IF;
+    RAISE NOTICE '  [OK] aynı/olmayan durak ve sefersiz zaman sonuç döndürmedi';
+END $$;
+
+\echo '-- Tek aktarma: KDK04 -> KDK02 -> BKR01, 14M ve 34'
+DO $$
+DECLARE
+    v_baslangic integer;
+    v_aktarma integer;
+    v_varis integer;
+    v_zaman timestamptz;
+    v_sonuc record;
+BEGIN
+    SELECT durak_id INTO v_baslangic FROM durak WHERE durak_kodu = 'KDK04';
+    SELECT durak_id INTO v_aktarma FROM durak WHERE durak_kodu = 'KDK02';
+    SELECT durak_id INTO v_varis FROM durak WHERE durak_kodu = 'BKR01';
+    SELECT s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) - interval '1 minute'
+      INTO v_zaman
+    FROM sefer s
+    JOIN hat h ON h.hat_id = s.hat_id AND h.hat_kodu = '14M'
+    JOIN hat_durak hd ON hd.hat_id = s.hat_id AND hd.yon = s.yon
+                     AND hd.durak_id = v_baslangic
+    WHERE s.durum IN ('planlandi', 'yolda')
+      AND s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) >= now()
+    ORDER BY s.planlanan_kalkis
+    LIMIT 1;
+
+    IF v_zaman IS NULL THEN
+        RAISE EXCEPTION 'Aktarmalı rota testi için yaklaşan 14M seferi yok';
+    END IF;
+    IF EXISTS (SELECT 1 FROM fn_rota_dogrudan(v_baslangic, v_varis, v_zaman, 5)) THEN
+        RAISE EXCEPTION 'Test durakları arasında doğrudan rota bulundu';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM fn_rota_dogrudan(v_baslangic, v_aktarma, v_zaman, 5))
+       OR NOT EXISTS (SELECT 1 FROM fn_rota_dogrudan(v_aktarma, v_baslangic, v_zaman, 5)) THEN
+        RAISE EXCEPTION 'Hatların iki yönlü güzergâhı beklenen rotaları vermedi';
+    END IF;
+
+    SELECT * INTO v_sonuc
+    FROM fn_rota_aktarmali(v_baslangic, v_varis, v_zaman, 3)
+    WHERE hat1_kodu = '14M' AND hat2_kodu = '34'
+      AND aktarma_durak_id = v_aktarma
+    LIMIT 1;
+
+    IF v_sonuc.aktarma_durak_id IS NULL
+       OR jsonb_array_length(v_sonuc.ayrintilar) <> 2
+       OR v_sonuc.aktarma_bekleme_dk > 30 THEN
+        RAISE EXCEPTION '14M/34 tek aktarma rotası veya bacak ayrıntıları dönmedi';
+    END IF;
+    RAISE NOTICE '  [OK] aktarmalı rota: % dk, aktarma beklemesi % dk',
+        v_sonuc.toplam_sure_dk, v_sonuc.aktarma_bekleme_dk;
+END $$;
+
+\echo '-- Aynı durak-hat girdilerinde arayüz ve gRPC aynı seferi seçmeli'
+DO $$
+DECLARE
+    v_cift record;
+    v_grpc bigint;
+    v_arayuz bigint;
+    v_test_sayisi integer := 0;
+BEGIN
+    FOR v_cift IN
+        SELECT DISTINCT hd.durak_id, hd.hat_id
+        FROM hat_durak hd
+        JOIN sefer s ON s.hat_id = hd.hat_id AND s.yon = hd.yon
+        WHERE s.durum IN ('planlandi', 'yolda')
+          AND s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk)
+                BETWEEN now() AND now() + interval '120 minutes'
+          AND fn_tahmini_doluluk(s.sefer_id, hd.durak_id) IS NOT NULL
+        ORDER BY hd.durak_id, hd.hat_id
+    LOOP
+        SELECT sefer_id INTO v_grpc
+        FROM fn_sonraki_bos_sefer(v_cift.durak_id, v_cift.hat_id, 150, now(), 120);
+
+        SELECT sefer_id INTO v_arayuz
+        FROM fn_alternatif_seferler(v_cift.durak_id, v_cift.hat_id, now(), 120)
+        WHERE onerilen
+        LIMIT 1;
+
+        IF v_grpc IS NOT NULL AND v_arayuz IS DISTINCT FROM v_grpc THEN
+            RAISE EXCEPTION 'Durak %, hat %: gRPC % seçti, arayüz % seçti',
+                v_cift.durak_id, v_cift.hat_id, v_grpc, v_arayuz;
+        END IF;
+        IF v_grpc IS NOT NULL THEN
+            v_test_sayisi := v_test_sayisi + 1;
+        END IF;
+    END LOOP;
+
+    IF v_test_sayisi < 10 THEN
+        RAISE EXCEPTION 'Aynı sefer karşılaştırması için yalnızca % girdi bulundu', v_test_sayisi;
+    END IF;
+    RAISE NOTICE '  [OK] % durak-hat girdisinde aynı sefer seçildi', v_test_sayisi;
+END $$;
+
+\echo '-- Rota sorgu plani: dogrudan rota'
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
+SELECT *
+FROM fn_rota_dogrudan(
+    (SELECT durak_id FROM durak WHERE durak_kodu = 'KDK04'),
+    (SELECT durak_id FROM durak WHERE durak_kodu = 'KDK02'),
+    (SELECT s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) - interval '1 minute'
+       FROM sefer s
+       JOIN hat h ON h.hat_id = s.hat_id AND h.hat_kodu = '14M'
+       JOIN hat_durak hd ON hd.hat_id = s.hat_id AND hd.yon = s.yon
+                        AND hd.durak_id = (SELECT durak_id FROM durak WHERE durak_kodu = 'KDK04')
+      WHERE s.durum IN ('planlandi', 'yolda')
+        AND s.planlanan_kalkis + make_interval(mins => hd.ort_varis_dk) >= now()
+      ORDER BY s.planlanan_kalkis
+      LIMIT 1),
+    5);
+
+\echo '-- Yakın durak sorgusu: fonksiyon süresi ve konum filtresi planı'
+DO $$
+DECLARE
+    v_sayi integer;
+    v_uzaklik numeric;
+BEGIN
+    SELECT count(*), max(mesafe_km)
+      INTO v_sayi, v_uzaklik
+    FROM fn_yakin_duraklar(40.9910, 29.0250, 2.0);
+    IF v_sayi = 0 OR v_uzaklik > 2.0 THEN
+        RAISE EXCEPTION 'Yakın durak fonksiyonu yarıçapı doğru uygulamadı';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes
+                   WHERE schemaname = 'durak' AND indexname = 'ix_durak_konum') THEN
+        RAISE EXCEPTION 'ix_durak_konum kurulum indeksi bulunamadı';
+    END IF;
+    RAISE NOTICE '  [OK] % durak yarıçap içinde; ix_durak_konum mevcut', v_sayi;
+END $$;
+SELECT indexname, indexdef FROM pg_indexes
+WHERE schemaname = 'durak' AND indexname = 'ix_durak_konum';
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
+SELECT * FROM fn_yakin_duraklar(40.9910, 29.0250, 2.0);
+
 \echo ''
 \echo '=================================================================='
 \echo ' C) VIEWLER'

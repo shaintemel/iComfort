@@ -4,8 +4,8 @@ Doluluk tahmini (`PredictOccupancy`) ve sefer onerisi (`RecommendTrip`) servisi.
 Sozlesme: `proto/icomfort.proto` (paket `icomfort.v1`).
 
 ## Calistirma
-1. Veritabani yeni ve bossa kok dizinde `psql -d icomfort -f db/kurulum.sql` calistirin. Bu kurulum mevcut `durak` semasini silip yeniden olusturur.
-2. Bu klasorde `copy .env.example .env` calistirin; `PGPASSWORD` degerini `ml_servis` veritabani rolunun parolasiyla degistirin. Sunucu parola tanimli degilse baslamaz.
+1. Yalnizca sifirdan/yeni veritabaninda kurulum icin PowerShell'de `$env:ICOMFORT_PAROLA_ML="..."` ayarlayin; sonra `Push-Location db; psql -d icomfort -f kurulum.sql; Pop-Location` calistirin. Kurulum mevcut `durak` semasini siler. Eski veritabaninda eski rol parolalari calismaya devam eder.
+2. Bu klasorde `copy .env.example .env` calistirin ve `.env` icindeki `PGPASSWORD` degerini `ml_servis` rolunun kurulumda verdiginiz parolasiyla doldurun. Ornek dosyada parola bos birakilmistir; sunucu parola tanimli degilse baslamaz.
 3. `npm install`
 4. Bu klasorden `npm start` ile sunucuyu baslatin (varsayilan port 50051).
 5. Baska bir terminalde `npm run test-client` calistirin.
@@ -34,3 +34,4 @@ olcumdeki ilk basarili seferle yapilir ve olcum disi bir on cagriyla cache isiti
 - `SIMULATED_NOW` (.env): demo icin "su an" yerine sabit zaman; istekteki `at_time` bunu ezer.
 - 60 saniyelik bellek ici cache (`CACHE_TTL_SN`), her cagrinin gecikmesi loga yazilir.
 - `RecommendTrip`: doluluk esigini uygular, sonra bekleme ve doluluk skoruyla en uygun seferi secer.
+- Rota kurallari `db/functions.sql` icindeki `fn_rota_dogrudan` ve `fn_rota_aktarmali` fonksiyonlarindadir; gateway imzayi degistirmeden cagirir.
