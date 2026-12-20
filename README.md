@@ -6,6 +6,10 @@ Mobiett ve Moovit gibi uygulamalar yalnızca tahmini varış süresini gösterir
 
 Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 
+**Canlı demo:** https://icomfort.onrender.com
+
+> Render ücretsiz katmanında çalışır. Veritabanı 20 Aralık 2026'da kuruldu ve 30 gün sonra (19 Ocak 2027) kapanır; adres açılmıyorsa aşağıdaki [yerel kurulumu](#kurulum) kullanın. Servis 15 dakika istek almazsa uyur, ilk açılış yaklaşık bir dakika sürebilir. Haritadaki canlı otobüsler yalnızca İETT toplayıcısı çalışırken görünür.
+
 ---
 
 ## İçindekiler
@@ -13,6 +17,7 @@ Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 - [Mimari](#mimari)
 - [Klasör yapısı](#klasör-yapısı)
 - [Kurulum](#kurulum)
+- [Render'a yayın](#rendera-yayın)
 - [Veritabanı tasarımı](#veritabanı-tasarımı)
 - [Ders isterleri ve karşılıkları](#ders-isterleri-ve-karşılıkları)
 - [Yetkilendirme ve maskeleme](#yetkilendirme-ve-maskeleme)
@@ -114,6 +119,42 @@ Arayüz `http://localhost:8080`, API sözleşmesi `http://localhost:8080/docs` a
 Gateway çalışırken tüm uçları ve hata durumlarını tek komutla denemek için: `node test/uclar.js` (gateway klasöründe).
 
 > **Not:** Duraklar gerçek İstanbul konumlarına yakındır. Hatlar, araçlar, yolcu sayımları ve hava durumu ise **sentetik** veridir ve kurulum anına göre son 28 gün için üretilir. İETT ve Open-Meteo entegrasyonu tamamlandığında bu veriler gerçek kaynaklarla değiştirilecektir.
+
+---
+
+## Render'a yayın
+
+Canlı demo bu adımlarla kuruldu. Veritabanının süresi dolunca ya da yeniden kurmak gerektiğinde aynı adımlar izlenir.
+
+**1. Veritabanı.** Render'da **New → Postgres**: Free, Frankfurt, PostgreSQL 16, Database `icomfort`.
+
+**2. Kurulum** kendi bilgisayarınızdan, veritabanı sayfasındaki **External Database URL** ile yapılır (adres parola içerir, paylaşmayın):
+
+```powershell
+chcp 65001; $env:PGCLIENTENCODING = "UTF8"
+cd db
+$env:ICOMFORT_PAROLA_GATEWAY = node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+$env:ICOMFORT_PAROLA_ADMIN   = node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+$url = Read-Host "External Database URL"
+psql $url -v ON_ERROR_STOP=1 -q -f kurulum.sql
+```
+
+> **`09_testler.sql` ve `16_roles_test.sql` Render'da çalıştırılmamalı.** Render süper kullanıcı vermediği için testlerdeki `SET ROLE` reddedilir; "analist yazamaz" testi bu yüzden veritabanı sahibi olarak çalışıp bütün hatları pasif bırakır. Testler yerel kurulumda çalıştırılır.
+
+**3. Gateway.** **New → Web Service → Public Git Repository** (`https://github.com/shaintemel/iComfort`): Free, Frankfurt, Branch `main`, Root Directory `gateway`, Build `npm ci`, Start `node src/index.js`. Ortam değişkenleri:
+
+| Değişken | Değer |
+|---|---|
+| `PGHOST` | Veritabanının iç adresi (`dpg-...-a`, External adresin ilk parçası) |
+| `PGPORT` | `5432` |
+| `PGDATABASE` | `icomfort` |
+| `PGUSER` | `gateway_app` |
+| `PGPASSWORD` | 2. adımdaki `ICOMFORT_PAROLA_GATEWAY` |
+| `JWT_SECRET` | En az 32 karakter: `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"` |
+
+`PORT` verilmez; Render kendisi atar. Ana dal güncellenince **Manual Deploy → Deploy latest commit** gerekir (depo bağlanmadan eklendiği için otomatik dağıtım yoktur).
+
+**4. Canlı araçlar.** İETT toplayıcısı kendi bilgisayarınızda çalışır ve Render veritabanına yazar. `services/iett-collector/.env` içinde `PGHOST` External adresin sunucu kısmı (`dpg-...-a.frankfurt-postgres.render.com`), `PGUSER=db_admin`, `PGPASSWORD` 2. adımdaki `ICOMFORT_PAROLA_ADMIN` ve `PGSSLMODE=require` olur. Ücretsiz veritabanı 1 GB olduğundan toplayıcı yalnızca gösterim sırasında açık tutulur.
 
 ---
 
