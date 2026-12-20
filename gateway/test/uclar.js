@@ -65,6 +65,16 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) 
   await dene("Alternatif, stop_id yok", 400, "GET", `/lines/${encodeURIComponent(hatKodu)}/alternatives`);
   await dene("Alternatif, olmayan hat", 404, "GET", `/lines/YOKHAT/alternatives?stop_id=${durakId}`);
 
+  // --- rota (from/to için listedeki ilk iki durak)
+  const d1 = duraklar?.[0]?.durak_id ?? 1, d2 = duraklar?.[1]?.durak_id ?? 2;
+  const rota = await dene("Rota", 200, "GET", `/routes?from=${d1}&to=${d2}`);
+  if (Array.isArray(rota) && rota.length === 0)
+    sonuclar[sonuclar.length - 1].ozet = "[0 kayıt] (bu çift için yaklaşan seferli hat yok)";
+  await dene("Rota, aynı durak", 400, "GET", `/routes?from=${d1}&to=${d1}`);
+  await dene("Rota, olmayan durak", 404, "GET", `/routes?from=${d1}&to=99999`);
+  await dene("Rota, harf içeren değer", 400, "GET", `/routes?from=abc&to=${d2}`);
+  await dene("Rota, geçersiz tarih", 400, "GET", `/routes?from=${d1}&to=${d2}&at=yarin`);
+
   // --- canlı
   await dene("Canlı araçlar (son 30 dk)", 200, "GET", "/live/vehicles");
 

@@ -338,6 +338,73 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/AracKonum' }
 
+  /routes:
+    get:
+      tags: [hatlar]
+      summary: İki durak arası rota (önce doğrudan, yoksa tek aktarmalı)
+      description: >
+        Önce fn_rota_dogrudan çağrılır; doğrudan hat varsa yalnızca onlar
+        döner (tip = dogrudan). Yoksa fn_rota_aktarmali denenir
+        (tip = aktarmali). İkisi de boşsa boş dizi döner. Yalnızca yaklaşan
+        seferi olan hatlar listelenir. Sıralama: bekleme + yolculuk süresi,
+        eşitlikte düşük doluluk.
+      parameters:
+        - { name: from, in: query, required: true,  schema: { type: integer, minimum: 1 }, description: Başlangıç durak_id, example: 1 }
+        - { name: to,   in: query, required: true,  schema: { type: integer, minimum: 1 }, description: Varış durak_id, example: 4 }
+        - { name: at,   in: query, required: false, schema: { type: string, format: date-time }, description: Yola çıkış zamanı (verilmezse şimdi), example: '2026-12-22T08:10:00+03:00' }
+      responses:
+        '200':
+          description: Rotalar (doğrudan ya da aktarmalı; ikisi karışık gelmez)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  oneOf:
+                    - $ref: '#/components/schemas/RotaDogrudan'
+                    - $ref: '#/components/schemas/RotaAktarmali'
+              examples:
+                dogrudan:
+                  summary: Doğrudan hat var
+                  value:
+                    - tip: dogrudan
+                      hat_kodu: 14M
+                      yon: D
+                      binis_durak_id: 1
+                      inis_durak_id: 4
+                      durak_sayisi: 3
+                      sure_dk: 21
+                      sonraki_sefer: { sefer_id: 8279, kalkis: '2026-12-20T17:52:00.000Z', bekleme_dk: 15 }
+                      en_yuksek_doluluk: 18.31
+                      seviye: Boş
+                      doluluk_profili:
+                        - { durak_id: 1, oran: 16.38 }
+                        - { durak_id: 2, oran: 18.31 }
+                        - { durak_id: 3, oran: 13.5 }
+                        - { durak_id: 4, oran: 11.2 }
+                aktarmali:
+                  summary: Doğrudan hat yok, tek aktarma
+                  value:
+                    - tip: aktarmali
+                      hat1_kodu: 14M
+                      hat2_kodu: '34'
+                      aktarma_durak_id: 4
+                      aktarma_durak_adi: Söğütlüçeşme
+                      toplam_sure_dk: 80
+                      aktarma_bekleme_dk: 2
+                      en_yuksek_doluluk: 18.31
+                      seviye: Boş
+                      ayrintilar: []
+                bos:
+                  summary: Rota yok
+                  value: []
+        '400':
+          description: from/to pozitif tamsayı değil ya da eksik, from = to, at geçersiz tarih
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Başlangıç ve varış aynı durak olamaz } } }
+        '404':
+          description: Başlangıç ya da varış durağı yok
+          content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Varış durağı bulunamadı } } }
+
   /predict:
     post:
       tags: [tahmin]
@@ -471,6 +538,48 @@ components:
         veritabanına ulaşılamıyor 503, sorgu zaman aşımı 504.
       properties:
         hata: { type: string, example: Geçersiz parametre biçimi }
+
+    RotaDogrudan:
+      type: object
+      properties:
+        tip:               { type: string, enum: [dogrudan] }
+        hat_kodu:          { type: string }
+        yon:               { type: string, enum: [G, D] }
+        binis_durak_id:    { type: integer }
+        inis_durak_id:     { type: integer }
+        durak_sayisi:      { type: integer }
+        sure_dk:           { type: integer, description: Biniş ile iniş arası tarife süresi }
+        sonraki_sefer:
+          type: object
+          nullable: true
+          properties:
+            sefer_id:   { type: integer }
+            kalkis:     { type: string, format: date-time, description: Seferin biniş durağına varış zamanı }
+            bekleme_dk: { type: integer }
+        en_yuksek_doluluk: { type: number, nullable: true, minimum: 0, maximum: 150, description: Yol boyunca en yüksek tahmini doluluk yüzdesi }
+        seviye:            { type: string, example: Kalabalık }
+        doluluk_profili:
+          type: array
+          description: Biniş durağından iniş durağına, durak sırasıyla tahmini doluluk
+          items:
+            type: object
+            properties:
+              durak_id: { type: integer }
+              oran:     { type: number, nullable: true }
+
+    RotaAktarmali:
+      type: object
+      properties:
+        tip:                { type: string, enum: [aktarmali] }
+        hat1_kodu:          { type: string }
+        hat2_kodu:          { type: string }
+        aktarma_durak_id:   { type: integer }
+        aktarma_durak_adi:  { type: string }
+        toplam_sure_dk:     { type: integer, description: İlk bekleme + iki yolculuk + aktarma beklemesi }
+        aktarma_bekleme_dk: { type: integer, maximum: 30 }
+        en_yuksek_doluluk:  { type: number, nullable: true }
+        seviye:             { type: string }
+        ayrintilar:         { type: array, description: İki bacağın hat, sefer ve doluluk bilgisi, items: { type: object } }
 
     Durak:
       type: object
