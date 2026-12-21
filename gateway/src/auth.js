@@ -3,7 +3,17 @@
 // pgcrypto/bcrypt ile yapar. Gateway sifre_hash kolonunu okuyamaz bile.
 const jwt = require("jsonwebtoken");
 
-const GIZLI = process.env.JWT_SECRET ?? "gelistirme-icin-gecici-anahtar";
+// Anahtar yalnızca ortam değişkeninden gelir; kodda yedek değer yoktur.
+// Yedek bir anahtar olsaydı depoyu gören herkes geçerli jeton üretebilirdi.
+const GIZLI = process.env.JWT_SECRET;
+if (!GIZLI || GIZLI.length < 32) {
+  console.error(
+    "HATA: JWT_SECRET ortam değişkeni tanımlı değil ya da 32 karakterden kısa.\n" +
+    "Üretmek için: node -e \"console.log(require('crypto').randomBytes(48).toString('base64'))\"\n" +
+    "ve çıkan değeri gateway/.env içindeki JWT_SECRET satırına yazın."
+  );
+  process.exit(1);
+}
 const SURE  = "2h";
 
 function jetonUret(kullanici) {

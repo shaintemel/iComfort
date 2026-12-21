@@ -1,7 +1,17 @@
 // Veritabanı erişimi. Bağlantı bilgileri PG* ortam değişkenlerinden okunur.
 const { Pool } = require("pg");
 
-const havuz = new Pool();
+// Bağlantı 5 saniyede kurulamazsa istek beklemeden hata alır (503 olarak
+// döner); sonsuza dek asılı kalmaz.
+const havuz = new Pool({ connectionTimeoutMillis: 5000 });
+
+// Havuzda boşta bekleyen bir bağlantı koparsa (veritabanı yeniden başladı,
+// ağ kesildi) pg bir "error" olayı yayar. Dinleyen olmazsa Node tüm süreci
+// kapatır ve gateway veritabanı geri gelse bile ölü kalır. Kopan bağlantı
+// havuzdan zaten atılır; burada yalnızca kaydedilir, sonraki istek yenisini açar.
+havuz.on("error", (hata) => {
+  console.error(`[havuz] bosta bekleyen baglanti koptu: ${hata.code ?? "-"} ${hata.message}`);
+});
 
 // Sıradan okuma: bağlantı al, saat dilimini ayarla, sorguyu çalıştır.
 async function sorgu(metin, parametreler = []) {

@@ -1,11 +1,10 @@
-
 // API Gateway — SOA mimarisinin 5. katmanı.
 require("dotenv").config({ path: __dirname + "/../.env" });
 const path = require("path");
 const express = require("express");
 const { sorgu, islem, havuz } = require("./db");
 const { jetonUret, jetonOku, jetonGerekli } = require("./auth");
-const { tahminEt, seferOner, ayaktaMi, ADRES: GRPC_ADRES } = require("./grpc");
+const { tahminEt, seferOner, ayaktaMi, ADRES: GRPC_ADRES, DURUM: GRPC_DURUM } = require("./grpc");
 
 const swaggerUi = require("swagger-ui-express");
 const YAML = require("yamljs");
@@ -41,6 +40,13 @@ app.use((istek, _yanit, sonraki) => {
 
 const API = "/api/v1";
 const sar = (f) => (i, y, s) => Promise.resolve(f(i, y, s)).catch(s);
+
+// "12" ve 12 kabul, "12abc", "1.5", "-3", "0" reddedilir (null döner).
+const pozitifTamsayi = (x) => {
+  if (typeof x !== "number" && !(typeof x === "string" && /^\d+$/.test(x.trim()))) return null;
+  const n = Number(x);
+  return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : null;
+};
 
 // Vue arayüzü aynı porttan: http://localhost:8080/ (CORS'a gerek kalmaz)
 app.use(express.static(path.join(__dirname, "../../frontend")));
@@ -290,14 +296,17 @@ app.get(`${API}/admin/users`, jetonGerekli(["operator", "admin"]), sar(async (_i
 }));
 
 // --- Tahmin: gRPC, erişilemezse veritabanına düşer --------------------
+// Durum kodları: geçersiz girdi 400, olmayan kayıt 404, gRPC ve veritabanı
+// ikisi de yoksa 503 (veritabanı bağlantı hataları aşağıdaki eşlemede 503 olur).
 app.post(`${API}/predict`, sar(async (i, y) => {
-  const { sefer_id, durak_id } = i.body ?? {};
-  if (!sefer_id || !durak_id) {
-    return y.status(400).json({ hata: "sefer_id ve durak_id zorunlu" });
+  const seferId = pozitifTamsayi(i.body?.sefer_id);
+  const durakId = pozitifTamsayi(i.body?.durak_id);
+  if (!seferId || !durakId) {
+    return y.status(400).json({ hata: "sefer_id ve durak_id pozitif tamsayı olmalı" });
   }
 
   try {
-    const r = await tahminEt({ trip_id: sefer_id, stop_id: durak_id });
+    const r = await tahminEt({ trip_id: seferId, stop_id: durakId });
     const oran = Number(r.occupancy_percent);
     const s = await sorgu("SELECT durak.fn_doluluk_seviyesi($1) AS seviye", [oran]);
     return y.json({
@@ -309,52 +318,81 @@ app.post(`${API}/predict`, sar(async (i, y) => {
       kaynak: "grpc",
     });
   } catch (e) {
-    // Tahmin servisi yoksa sistem durmaz: fn_tahmini_doluluk geçmiş
-    // ortalama + hava düzeltmesiyle bir değer üretir.
-    console.warn(`[${i.id}] gRPC erisilemedi (${e.code ?? e.message}) -> veritabani`);
-    const r = await sorgu(
-      `SELECT o.oran, durak.fn_doluluk_seviyesi(o.oran) AS seviye
-         FROM durak.fn_tahmini_doluluk($1, $2) AS o(oran)`,
-      [sefer_id, durak_id]
-    );
-    if (r[0]?.oran == null) {
-      return y.status(503).json({ hata: "Tahmin üretilemedi", kaynak: "yok" });
+    // gRPC ayakta ve "yok" ya da "geçersiz" dediyse veritabanına düşmenin
+    // anlamı yok: aynı fonksiyonu çağırıp aynı cevabı alırız.
+    if (e.code === GRPC_DURUM.NOT_FOUND) {
+      return y.status(404).json({ hata: await tahminYokNedeni(seferId, durakId) });
     }
-    return y.json({
-      oran: Number(r[0].oran),
-      seviye: r[0].seviye,
-      guven: null,
-      model_surumu: null,
-      onbellek: false,
-      kaynak: "veritabani",
-    });
+    if (e.code === GRPC_DURUM.INVALID_ARGUMENT) {
+      return y.status(400).json({ hata: e.details || "Geçersiz istek" });
+    }
+    if (typeof e.code !== "number") throw e;   // gRPC değil, veritabanı hatası
+    console.warn(`[${i.id}] gRPC erisilemedi (${e.code}) -> veritabani`);
   }
+
+  // Tahmin servisi yoksa sistem durmaz: fn_tahmini_doluluk geçmiş
+  // ortalama + hava düzeltmesiyle bir değer üretir.
+  const r = await sorgu(
+    `SELECT o.oran, durak.fn_doluluk_seviyesi(o.oran) AS seviye
+       FROM durak.fn_tahmini_doluluk($1, $2) AS o(oran)`,
+    [seferId, durakId]
+  );
+  if (r[0]?.oran == null) {
+    return y.status(404).json({ hata: await tahminYokNedeni(seferId, durakId) });
+  }
+  y.json({
+    oran: Number(r[0].oran),
+    seviye: r[0].seviye,
+    guven: null,
+    model_surumu: null,
+    onbellek: false,
+    kaynak: "veritabani",
+  });
 }));
 
-// --- Öneri: eşiğin altındaki ilk sefer (gRPC) -------------------------
+// fn_tahmini_doluluk üç farklı durumda da NULL döner; kullanıcıya hangisi
+// olduğunu söylemek için tek sorguda ayırt edilir.
+async function tahminYokNedeni(seferId, durakId) {
+  const [r] = await sorgu(
+    `SELECT EXISTS (SELECT 1 FROM durak.sefer WHERE sefer_id = $1) AS sefer,
+            EXISTS (SELECT 1 FROM durak.durak WHERE durak_id = $2) AS durak,
+            EXISTS (SELECT 1 FROM durak.sefer s
+                      JOIN durak.hat_durak hd ON hd.hat_id = s.hat_id AND hd.yon = s.yon
+                     WHERE s.sefer_id = $1 AND hd.durak_id = $2)       AS guzergahta`,
+    [seferId, durakId]
+  );
+  if (!r.sefer) return "Sefer bulunamadı";
+  if (!r.durak) return "Durak bulunamadı";
+  if (!r.guzergahta) return "Durak bu seferin güzergâhında değil";
+  return "Bu sefer ve durak için tahmin verisi yok";
+}
+
+// --- Öneri: eşiğin altındaki ilk sefer (gRPC, yoksa veritabanı) -------
 app.get(`${API}/recommend`, sar(async (i, y) => {
-  const durakId = Number(i.query.stop_id);
-  const hatKodu = i.query.hat_kodu;
+  const durakId = pozitifTamsayi(i.query.stop_id);
+  const hatKodu = i.query.hat_kodu?.trim();
   const esik    = Number(i.query.esik ?? 70);
   if (!durakId || !hatKodu) {
-    return y.status(400).json({ hata: "stop_id ve hat_kodu zorunlu" });
+    return y.status(400).json({ hata: "stop_id (pozitif tamsayı) ve hat_kodu zorunlu" });
+  }
+  if (!Number.isFinite(esik) || esik < 0 || esik > 150) {
+    return y.status(400).json({ hata: "esik 0 ile 150 arasında olmalı" });
   }
 
-  const hat = await sorgu(
-    "SELECT hat_id FROM durak.hat WHERE hat_kodu = $1 AND aktif", [hatKodu]
+  const [k] = await sorgu(
+    `SELECT (SELECT hat_id FROM durak.hat WHERE hat_kodu = $1 AND aktif) AS hat_id,
+            EXISTS (SELECT 1 FROM durak.durak WHERE durak_id = $2)        AS durak_var`,
+    [hatKodu, durakId]
   );
-  if (hat.length === 0) return y.status(404).json({ hata: "Hat bulunamadı" });
+  if (!k.hat_id)    return y.status(404).json({ hata: "Hat bulunamadı" });
+  if (!k.durak_var) return y.status(404).json({ hata: "Durak bulunamadı" });
 
   try {
-    const r = await seferOner({
-      stop_id: durakId,
-      line_id: hat[0].hat_id,
-      threshold_percent: esik,
-    });
+    const r = await seferOner({ stop_id: durakId, line_id: k.hat_id, threshold_percent: esik });
     if (!r.found) {
-      return y.status(404).json({ hata: "Eşiğin altında sefer bulunamadı", esik });
+      return y.status(404).json({ hata: "Eşiğin altında sefer bulunamadı", esik, kaynak: "grpc" });
     }
-    y.json({
+    return y.json({
       sefer_id: Number(r.trip_id),
       bekleme_dk: r.wait_minutes,
       tahmini_oran: Number(r.predicted_percent),
@@ -362,25 +400,65 @@ app.get(`${API}/recommend`, sar(async (i, y) => {
       kaynak: "grpc",
     });
   } catch (e) {
-    y.status(503).json({ hata: "Tahmin servisi erişilemez", kod: e.code });
+    if (e.code === GRPC_DURUM.INVALID_ARGUMENT) {
+      return y.status(400).json({ hata: e.details || "Geçersiz istek" });
+    }
+    if (typeof e.code !== "number") throw e;
+    console.warn(`[${i.id}] gRPC erisilemedi (${e.code}) -> veritabani`);
   }
+
+  // gRPC sunucusunun çağırdığı fonksiyonun aynısı: iki yol aynı seferi önerir.
+  const r = await sorgu(
+    `SELECT sefer_id, bekleme_dk, tahmini_oran, hat_kodu
+       FROM durak.fn_sonraki_bos_sefer($1, $2, $3)
+      LIMIT 1`,
+    [durakId, k.hat_id, esik]
+  );
+  if (r.length === 0) {
+    return y.status(404).json({ hata: "Eşiğin altında sefer bulunamadı", esik, kaynak: "veritabani" });
+  }
+  y.json({
+    sefer_id: Number(r[0].sefer_id),
+    bekleme_dk: r[0].bekleme_dk,
+    tahmini_oran: Number(r[0].tahmini_oran),
+    hat_kodu: r[0].hat_kodu,
+    kaynak: "veritabani",
+  });
 }));
+
 // --- Hata -> HTTP eşlemesi ------------------------------------------
+// Veritabanına hiç ulaşılamıyorsa (kapalı, parola yanlış, ağ yok) 503.
+const BAGLANTI_HATASI = new Set([
+  "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ECONNRESET",
+  "57P01", "57P03", "28P01", "28000", "3D000",
+]);
 app.use((hata, istek, yanit, _sonraki) => {
   const esleme = {
     "23505": [409, "Bu kayıt zaten var"],
     "23514": [400, "Veri doğrulamadan geçmedi"],
     "22023": [400, hata.message],
+    "22P02": [400, "Geçersiz parametre biçimi"],
+    "22003": [400, "Sayı izin verilen aralığın dışında"],
+    "22007": [400, "Geçersiz tarih biçimi"],
+    "22008": [400, "Geçersiz tarih"],
     "42501": [403, "Veritabanı yetkisi yok"],
     "P0002": [404, hata.message],
     "57014": [504, "Sorgu zaman aşımına uğradı"],
   };
-  const [kod, mesaj] = esleme[hata.code] ?? [500, "Sunucu hatası"];
+  let [kod, mesaj] = esleme[hata.code] ?? [500, "Sunucu hatası"];
+  if (BAGLANTI_HATASI.has(hata.code) || String(hata.code).startsWith("08")) {
+    [kod, mesaj] = [503, "Veritabanına ulaşılamıyor"];
+  } else if (hata.type === "entity.parse.failed") {
+    [kod, mesaj] = [400, "İstek gövdesi geçerli JSON değil"];
+  } else if (!esleme[hata.code] && hata.status >= 400 && hata.status < 500) {
+    [kod, mesaj] = [hata.status, hata.expose ? hata.message : "Geçersiz istek"];
+  }
   console.error(`[${istek.id}] ${hata.code ?? "-"} ${hata.message}`);
   yanit.status(kod).json({ hata: mesaj });
 });
 
-const PORT = 8080;
+// Barındırma hizmetleri (Render vb.) portu PORT ortam değişkeniyle verir.
+const PORT = Number(process.env.PORT) || 8080;
 app.listen(PORT, () => console.log(`Gateway ayakta: http://localhost:${PORT}${API}`));
 
 process.on("SIGINT", async () => { await havuz.end(); process.exit(0); });

@@ -82,7 +82,7 @@ $$;
 CREATE OR REPLACE FUNCTION fn_tahmini_doluluk(p_sefer_id bigint, p_durak_id integer)
 RETURNS numeric
 LANGUAGE plpgsql STABLE
-SET search_path = durak, public
+SET search_path = durak, public, pg_temp
 AS $$
 DECLARE
     v_oran      numeric;
@@ -149,6 +149,15 @@ BEGIN
 END;
 $$;
 
+-- Bekleme ve doluluk arasında ortak puan; düşük puan daha iyi seferdir.
+CREATE OR REPLACE FUNCTION fn_sefer_puani(p_bekleme_dk integer, p_oran numeric)
+RETURNS numeric
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+SET search_path = durak, public
+AS $$
+    SELECT coalesce(p_bekleme_dk, 0) + 0.3 * coalesce(p_oran, 70);
+$$;
+
 -- ---------------------------------------------------------------------
 -- F5) Alternatif sefer önerisi (uygulama akışının 3. adımı)
 --     Durağa önümüzdeki p_pencere_dk içinde gelecek TÜM hatların seferlerini
@@ -172,7 +181,7 @@ RETURNS TABLE (
     konfor_puani  numeric,
     onerilen      boolean)
 LANGUAGE plpgsql STABLE
-SET search_path = durak, public
+SET search_path = durak, public, pg_temp
 AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM durak d WHERE d.durak_id = p_durak_id AND d.aktif) THEN
@@ -206,10 +215,13 @@ BEGIN
     )
     SELECT p.sefer_id, p.hat_kodu, p.hat_adi, p.yon, p.varis, p.bekle,
            p.oran, fn_doluluk_seviyesi(p.oran), p.ayni,
-           round(100 - coalesce(p.oran, 70) - p.bekle * 0.8
-                 - CASE WHEN p.ayni THEN 0 ELSE 5 END, 1)                 AS puan,
-           (row_number() OVER (ORDER BY 100 - coalesce(p.oran, 70) - p.bekle * 0.8
-                                        - CASE WHEN p.ayni THEN 0 ELSE 5 END DESC) = 1) AS onerilen
+           round(100 - fn_sefer_puani(p.bekle, p.oran)
+                 - CASE WHEN p.ayni THEN 0 ELSE 5 END, 1) AS puan,
+           (row_number() OVER (
+               ORDER BY p.ayni DESC,
+                        fn_sefer_puani(p.bekle, p.oran)
+                          + CASE WHEN p.ayni THEN 0 ELSE 5 END,
+                        p.varis) = 1) AS onerilen
     FROM puanli p
     ORDER BY p.varis;
 END;
