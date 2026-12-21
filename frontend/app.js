@@ -345,7 +345,7 @@ const Uygulama = {
         .catch(() => {});
     }
     function durakSec(id, hatId = null) {
-      s.durakId = id; s.hatId = hatId; s.q = ''; s.listeAcik = false;
+      s.durakId = id; s.hatId = hatId; s.q = ''; s.listeAcik = false; s.durakElle = true;
       if (s.sekme !== 'yolculuk') sekmeSec('yolculuk');
       seferleriYukle();
     }
@@ -361,9 +361,13 @@ const Uygulama = {
     const mesafeSes = (k) => (k < 1 ? `${Math.max(Math.round(k * 100) * 10, 10)} metre` : `${k.toFixed(1).replace('.', ' virgül ')} kilometre`);
     const rota = s.rota;
     const secili = computed(() => rota.sonuc[rota.seciliNo] || null);
+    const basEslesen = computed(() => {
+      const q = katla(rota.basQ);
+      return q ? s.duraklar.filter((d) => katla(d.durak_adi).includes(q)) : [];
+    });
     const varisEslesen = computed(() => {
       const q = katla(rota.varisQ);
-      return q ? s.duraklar.filter((d) => katla(d.durak_adi).includes(q)).slice(0, 8) : [];
+      return q ? s.duraklar.filter((d) => katla(d.durak_adi).includes(q)) : [];
     });
 
     async function yakinBul(lat, lng) {
@@ -541,10 +545,13 @@ const Uygulama = {
     async function yerGetir(q, merkez) {
       // Başlangıç seçiliyse arama onun çevresine öncelik verir; yoksa önceliksiz (Türkiye genelinde en önemli eşleşme)
       const vb = merkez ? `&viewbox=${merkez.boylam - 0.5},${merkez.enlem + 0.4},${merkez.boylam + 0.5},${merkez.enlem - 0.4}` : '';
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=tr&accept-language=tr${vb}&q=${encodeURIComponent(q)}`,
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&countrycodes=tr&accept-language=tr${vb}&q=${encodeURIComponent(q)}`,
         { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
       const j = await r.json();
-      return j.map((x) => ({ ad: (x.name || x.display_name.split(',')[0]).trim(), ayrinti: x.display_name.split(',').slice(1, 4).join(',').trim(), enlem: +x.lat, boylam: +x.lon }));
+      const yerler = j.map((x) => ({ ad: (x.name || x.display_name.split(',')[0]).trim(), ayrinti: x.display_name.split(',').slice(1, 4).join(',').trim(), enlem: +x.lat, boylam: +x.lon, tam: katla(x.display_name) }));
+      // Yazılan kelimeler sonuçta geçmeli (servis eski/yabancı adlarla ilgisiz yer döndürebiliyor)
+      const kelimeler = katla(q).split(/\s+/);
+      return yerler.filter((y) => kelimeler.every((k) => y.tam.includes(k)));
     }
     async function yerAra() {
       const q = rota.varisQ.trim(); if (q.length < 3) return;
@@ -604,7 +611,7 @@ const Uygulama = {
     }
     let rotaSayac = 0;
     // Seçim değişince eski sonuçlar silinir; arama yalnızca "Rota bul" düğmesiyle yapılır
-    function rotaSifirla() {
+    function rotaSifirla() { s.durakElle = false;
       rotaSayac++; takipDurdur(); Object.assign(rota, { sonuc: [], seciliNo: -1, hata: '', oneriBas: [], oneriVaris: [], yukleniyor: false, arandi: false });
     }
     async function rotaBul() {
@@ -643,7 +650,6 @@ const Uygulama = {
         let yuruyusRotasi = null;
         if (rota.bas && rota.varisNokta && (noktadan || varisUzak)) {
           const y = await yuruGetir(rota.bas.enlem, rota.bas.boylam, rota.varisNokta.enlem, rota.varisNokta.boylam), c = y.secenekler[0];
-          if (agDisi && c.mesafe_m > 15000) { if (kimlik === rotaSayac) rota.hata = `Bu iki nokta arasında toplu taşıma verimiz yok (yalnızca İstanbul) ve yürüyüş için çok uzak (${Math.round(c.mesafe_m / 1000)} km). Aynı şehir içinde iki nokta seçin.`; return; }
           yuruyusRotasi = { tip: 'yuruyus', hat_kodu: 'Yürü', yuru: y, sure_dk: c.sure_dk, mesafe_m: c.mesafe_m, durak_sayisi: 0, en_yuksek_doluluk: null, seviye: null, sonraki_sefer: null, binis_durak_id: null, inis_durak_id: null };
         }
         if (agDisi) liste = [yuruyusRotasi];
@@ -681,9 +687,20 @@ const Uygulama = {
     // OpenStreetMap yaya yönlendirme servisinden (routing.openstreetmap.de) sokak sokak yol alınır.
     // Yalnızca kullanıcı bir başlangıç noktası seçince çağrılır; ulaşılamazsa kuş uçuşundan tahmin edilir.
     const yuruOnbellek = new Map();
+    // Yürüyüş çizgisinin vapurla geçilen kısmını düz, turkuaz çizgiyle üstten boyar
+    function vapurCiz(y, ip) {
+      for (const g of y?.vapur_geo || []) {
+        L.polyline(g, { ...ip, color: '#fff', weight: 10, opacity: 1 }).addTo(rotaKatmani);
+        L.polyline(g, { ...ip, color: '#0aa3a3', weight: 5 }).addTo(rotaKatmani);
+        L.circleMarker(g[Math.floor(g.length / 2)], { ...ip, radius: 4, color: '#0aa3a3', fillOpacity: 1 })
+          .bindTooltip('Vapur', { className: 'stoplabel', direction: 'top', permanent: true }).addTo(rotaKatmani);
+      }
+    }
     const EYLEM = { 'slight left': 'Hafif sola dön', 'slight right': 'Hafif sağa dön', 'sharp left': 'Keskin sola dön', 'sharp right': 'Keskin sağa dön',
       left: 'Sola dön', right: 'Sağa dön', straight: 'Düz devam et', uturn: 'Geri dön' };
-    const yuruEylem = (st) => st.maneuver.type === 'depart' ? 'Yola çık' : st.maneuver.type === 'arrive' ? 'Varış' :
+    // Yaya servisi vapur seferlerini de yol sayar; onlar yürüme değildir, ayrı gösterilir
+    const VAPUR_KMH = 15, VAPUR_BEKLEME_DK = 10;
+    const yuruEylem = (st) => st.mode === 'ferry' ? 'Vapura bin' : st.maneuver.type === 'depart' ? 'Yola çık' : st.maneuver.type === 'arrive' ? 'Varış' :
       (EYLEM[st.maneuver.modifier] || 'Devam et');
     const yuruTahmin = (km) => ({ kaynak: 'tahmin', secenekler: [{ mesafe_m: Math.round(km * 1300), sure_dk: Math.max(Math.ceil(km * 1300 / 80), 1), donus: null, adimlar: [], geo: [] }] });
     async function yuruGetir(lat1, lng1, lat2, lng2) {
@@ -693,19 +710,24 @@ const Uygulama = {
       let sonuc;
       try {
         const r = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${lng1},${lat1};${lng2},${lat2}?overview=full&geometries=geojson&steps=true&alternatives=true`,
-          { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
         const j = await r.json();
         if (j.code !== 'Ok' || !j.routes?.length) throw new Error('yol yok');
         const sec = j.routes.slice(0, 3).map((x) => {
           // Adı olmayan 25 m altı kısa parçalar bir sonraki adıma katılır (liste okunaklı kalsın)
           const adimlar = []; let tasan = 0;
           for (const st of (x.legs[0]?.steps || []).filter((y) => y.maneuver.type !== 'arrive' && y.distance >= 1)) {
-            if (!st.name && st.distance < 25) { tasan += st.distance; continue; }
+            if (st.mode !== 'ferry' && !st.name && st.distance < 25) { tasan += st.distance; continue; }
             adimlar.push({ eylem: yuruEylem(st), ad: st.name || '', mesafe_m: Math.round(st.distance + tasan) }); tasan = 0;
           }
-          return { mesafe_m: Math.round(x.distance), sure_dk: Math.max(Math.round(x.duration / 60), 1), donus: adimlar.filter((a) => a.eylem !== 'Devam et' && a.eylem !== 'Yola çık').length,
+          const vapurAdim = (x.legs[0]?.steps || []).filter((y) => y.mode === 'ferry');
+          const vapur_m = vapurAdim.reduce((t, y) => t + y.distance, 0), vapurSn = vapurAdim.reduce((t, y) => t + y.duration, 0);
+          const vapurDk = vapur_m ? vapur_m / 1000 / VAPUR_KMH * 60 + VAPUR_BEKLEME_DK : 0;
+          return { mesafe_m: Math.round(x.distance - vapur_m), vapur_m: Math.round(vapur_m), vapur_ad: [...new Set(vapurAdim.map((y) => y.name).filter(Boolean))].join(', '),
+            vapur_geo: vapurAdim.map((y) => y.geometry.coordinates.map(([ln, lt]) => [lt, ln])),
+            sure_dk: Math.max(Math.round((x.duration - vapurSn) / 60 + vapurDk), 1), donus: adimlar.filter((a) => a.eylem !== 'Devam et' && a.eylem !== 'Yola çık').length,
             adimlar, geo: x.geometry.coordinates.map(([ln, lt]) => [lt, ln]) };
-        }).sort((a, b) => a.mesafe_m - b.mesafe_m);
+        }).sort((a, b) => a.sure_dk - b.sure_dk);
         sonuc = { kaynak: 'servis', secenekler: sec };
       } catch { sonuc = yuruTahmin(km); }
       yuruOnbellek.set(anahtar, sonuc);
@@ -732,13 +754,16 @@ const Uygulama = {
     }
     const yuruSonSecili = () => rota.yuruSon?.secenekler?.[rota.yuruSonSec] || null;
     const yuruSecili = () => rota.yuruyus?.secenekler?.[rota.yuruSec] || null;
-    const yuruOzet = (y) => `yaklaşık ${y.sure_dk} dk · ${y.mesafe_m >= 1000 ? (y.mesafe_m / 1000).toFixed(1).replace('.', ',') + ' km' : y.mesafe_m + ' m'}`;
+    const dkYaz = (d) => (d < 90 ? `${d} dk` : `${Math.floor(d / 60)} sa ${d % 60} dk`);
+    const metreYaz = (m) => (m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' km' : m + ' m');
+    const yuruOzet = (y) => `yaklaşık ${dkYaz(y.sure_dk)} · ${metreYaz(y.mesafe_m)}${y.vapur_m ? ' yürüme + ' + metreYaz(y.vapur_m) + ' vapur' : ''}`;
     function yuruPaneli(y = rota.yuruyus, secNo = rota.yuruSec, secYaz = (k) => { rota.yuruSec = k; }) { if (!y) return h('p', { class: 'note' }, 'Yürüyüş yolu hesaplanıyor…');
       const sec = y.secenekler;
       const kisa = sec[0], az = sec.reduce((m, x) => (x.donus != null && (m.donus == null || x.donus < m.donus) ? x : m), sec[0]);
       const etiket = (x, k) => `${k === 0 ? 'En kısa' : az === x ? 'Daha az dönüşlü' : 'Alternatif ' + k} · ${yuruOzet(x)}${x.donus != null ? ' · ' + x.donus + ' dönüş' : ''}`;
       const c = y.secenekler[secNo];
       return h('div', { class: 'yuru' }, [
+        c?.vapur_m ? h('p', { class: 'note', role: 'status' }, `Bu yolda vapura binmeniz gerekiyor${c.vapur_ad ? ' (' + c.vapur_ad + ')' : ''}; denizden yürünmez. Vapur saatleri verimizde yok, süre tahminidir.`) : null,
         y.kaynak === 'tahmin' ? h('p', { class: 'note' }, `Sokak bilgisi alınamadı. Kuş uçuşu mesafeden tahmin: ${yuruOzet(c)}.`) : null,
         sec.length > 1 ? h('div', { class: 'rota-dugmeler', role: 'radiogroup', 'aria-label': 'Yürüyüş seçenekleri' }, sec.map((x, k) =>
           h('button', { class: 'mini', role: 'radio', 'aria-checked': String(k === secNo), 'aria-pressed': String(k === secNo), onClick: () => secYaz(k) }, etiket(x, k)))) : null,
@@ -876,7 +901,7 @@ const Uygulama = {
     // Yürüyüşün sokak sokak tarifi yalnızca sesli okunur: "120 metre sonra sağa dön"
     const yuruMetni = (c) => {
       const ad = c.adimlar; if (!ad.length) return `Yaklaşık ${c.mesafe_m} metre yürüyün.`;
-      return ad.map((a, k) => (k === 0 ? `${a.ad ? a.ad + ' üzerinde ' : ''}${a.mesafe_m} metre yürüyün.` : `${a.eylem.toLocaleLowerCase('tr')}${a.ad ? ', ' + a.ad : ''}, ${a.mesafe_m} metre yürüyün.`)).join(' ') + ' Varış noktasına ulaştınız.';
+      return ad.map((a, k) => (a.eylem === 'Vapura bin' ? `Vapura binin${a.ad ? ', ' + a.ad : ''}.` : k === 0 ? `${a.ad ? a.ad + ' üzerinde ' : ''}${a.mesafe_m} metre yürüyün.` : `${a.eylem.toLocaleLowerCase('tr')}${a.ad ? ', ' + a.ad : ''}, ${a.mesafe_m} metre yürüyün.`)).join(' ') + ' Varış noktasına ulaştınız.';
     };
     const adimMetni = (a, i, n) => `${i + 1}. adım, toplam ${n}. ${a.baslik}. ${a.ayrinti}.`;
     function haritaGit(lat, lng, zoom = 15) { if (harita) harita.setView([lat, lng], zoom, { animate: !azHareket }); }
@@ -1079,14 +1104,14 @@ const Uygulama = {
       const rotaHat = secili.value ? s.hatlar.find((x) => x.hat_kodu === secili.value.hat_kodu) : null;
       for (const [id, c] of Object.entries(cizgiler)) c.setStyle({ opacity: rotaHat ? (+id === rotaHat.hat_id ? 0.95 : 0.15) : (!secHat || +id === secHat.hat_id ? 0.95 : 0.22) });
       for (const [id, m] of Object.entries(isaretler)) {
-        const sec = +id === s.durakId;
+        const sec = !!s.durakElle && +id === s.durakId;
         m.setStyle({ radius: sec ? 12 : 7, fillColor: sec ? '#ffd200' : '#fff', weight: sec ? 4 : 3 });
         m.unbindTooltip();
         m.bindTooltip(durakAd(+id), { className: 'stoplabel', direction: 'right', offset: [sec ? 12 : 8, 0], permanent: sec });
         if (sec) { m.bringToFront(); if (!harita.getBounds().pad(-0.1).contains(m.getLatLng())) harita.panTo(m.getLatLng()); }
       }
     }
-    watch(() => [s.durakId, s.hatId], haritaGuncelle);
+    watch(() => [s.durakId, s.hatId, s.durakElle], haritaGuncelle);
 
     // Rota katmanı: başlangıç noktası, biniş ve varış halkaları, seçili rotanın vurgulu parçası
     function rotaHaritasi() {
@@ -1105,6 +1130,7 @@ const Uygulama = {
         const yg = yy || basUzak ? null : yuruSecili()?.geo;
         if (yg?.length > 1) L.polyline(yg, { ...ip, color: '#1c64c8', weight: 5, dashArray: '2 9', lineCap: 'round' }).addTo(rotaKatmani);
         else if (bd && !yy) L.polyline([[rota.bas.enlem, rota.bas.boylam], [bd.enlem, bd.boylam]], { ...ip, color: '#1c64c8', weight: 3, dashArray: '4 7' }).addTo(rotaKatmani);
+        if (yg) vapurCiz(yuruSecili(), ip);
       }
       for (const pc of rotaParcalari(secili.value)) {
         const y = parcaDuraklari(pc).map(d).filter(Boolean);
@@ -1128,6 +1154,7 @@ const Uygulama = {
         const g = yuruSonSecili()?.geo;
         if (g?.length > 1) L.polyline(g, { ...ip, color: '#d62839', weight: 5, dashArray: '2 9', lineCap: 'round' }).addTo(rotaKatmani);
         else if (vd && secili.value && !yy) L.polyline([[vd.enlem, vd.boylam], [vn.enlem, vn.boylam]], { ...ip, color: '#d62839', weight: 3, dashArray: '4 7' }).addTo(rotaKatmani);
+        if (g) vapurCiz(yuruSonSecili(), ip);
         L.circleMarker([vn.enlem, vn.boylam], { ...ip, radius: 9, color: '#fff', weight: 3, fillColor: '#d62839', fillOpacity: 1 })
           .bindTooltip('Varış: ' + vn.ad, { className: 'stoplabel', direction: 'right', offset: [10, 0], permanent: true }).addTo(rotaKatmani);
       }
@@ -1164,9 +1191,6 @@ const Uygulama = {
       }
       try { [s.duraklar, s.hatlar] = await Promise.all([duraklariGetir(), hatlariGetir()]); }
       catch (e) { s.hata = 'Duraklar yüklenemedi: ' + e.message; }
-      const baslangic = s.duraklar.find((d) => d.durak_adi === 'Söğütlüçeşme') || s.duraklar[0];
-      const hat34 = s.hatlar.find((x) => x.hat_kodu === '34');
-      if (baslangic) durakSec(baslangic.durak_id, baslangic.hatlar.includes('34') ? hat34?.hat_id ?? null : null);
       if (s.sekme !== 'yolculuk') sekmeSec(s.sekme);
       await nextTick(); haritaKur(); araclariYukle();
       const paylasilan = (URL_P.get('r') || '').split(',').map(Number);
@@ -1365,8 +1389,8 @@ const Uygulama = {
         return h('li', { class: ['rkart', aktif && 'sec'], key: n }, [
           h('button', { class: 'rkart-ana', 'aria-expanded': String(aktif), 'aria-label': `${n === 0 ? 'En iyi rota. ' : ''}Yürüyerek, ${km}, yaklaşık ${x.sure_dk} dakika`, onClick: () => rotaSec(n) }, [
             h('span', { class: 'badge', style: { background: '#4a5560' } }, 'Yürü'),
-            h('div', { class: 'rk-met' }, [h('strong', ['Yürüyerek', n === 0 ? h('span', { class: 'tag' }, 'EN İYİ') : null]), h('small', `${km} · toplu taşıma gerekmez`)]),
-            h('div', { class: 'rk-top' }, [h('b', `~${x.sure_dk}`), h('small', 'dk')])]),
+            h('div', { class: 'rk-met' }, [h('strong', ['Yürüyerek', n === 0 ? h('span', { class: 'tag' }, 'EN İYİ') : null]), h('small', x.yuru.secenekler[0].vapur_m ? `${km} yürüme + vapur` : `${km} · toplu taşıma gerekmez`)]),
+            h('div', { class: 'rk-top' }, x.sure_dk < 90 ? [h('b', `~${x.sure_dk}`), h('small', 'dk')] : [h('b', `~${Math.round(x.sure_dk / 60)}`), h('small', 'saat')])]),
           aktif ? adimPaneli() : null]);
       }
       const sf = x.sonraki_sefer, sv = x.seviye, o = x.en_yuksek_doluluk;
@@ -1418,7 +1442,7 @@ const Uygulama = {
         !rota.oneriBas.length && !rota.oneriVaris.length ? h('p', { class: 'note' }, 'Başka bir başlangıç ya da varış durağı deneyin.') : null,
       ]);
       const oz = rota.arandi && !rota.yukleniyor && !rota.hata ? (rota.sonuc[Math.max(rota.seciliNo, 0)] || null) : null;
-      const ozet = oz && oz.tip === 'yuruyus' ? h('div', { class: 'rota-ozet', role: 'status' }, [h('strong', `${bas?.ad || 'Konumunuz'} → ${rota.varisNokta?.ad}`), h('span', `Yürüyerek · yaklaşık ${oz.sure_dk} dk`), h('button', { class: 'mini ozet-paylas', onClick: paylas }, 'Rotayı paylaş')]) : oz ? (() => {
+      const ozet = oz && oz.tip === 'yuruyus' ? h('div', { class: 'rota-ozet', role: 'status' }, [h('strong', `${bas?.ad || 'Konumunuz'} → ${rota.varisNokta?.ad}`), h('span', `${oz.yuru.secenekler[0].vapur_m ? 'Yürüyüş + vapur' : 'Yürüyerek'} · yaklaşık ${dkYaz(oz.sure_dk)}`), h('button', { class: 'mini ozet-paylas', onClick: paylas }, 'Rotayı paylaş')]) : oz ? (() => {
         const sf = oz.sonraki_sefer, tp = (sf ? sf.bekleme_dk : 0) + (oz.tip === 'aktarmali' ? oz.toplam_sure_dk : oz.sure_dk) + (oz.inis_yuru_dk || 0);
         return h('div', { class: 'rota-ozet', role: 'status' }, [
           h('strong', `${bas?.ad || durakAd(rota.basDurakId)} → ${rota.varisNokta ? rota.varisNokta.ad : durakAd(rota.varisId)}`),
@@ -1434,10 +1458,11 @@ const Uygulama = {
         h('div', { class: 'rota-dugmeler', role: 'group', 'aria-label': 'Başlangıç seçimi' }, [
           h('button', { class: 'mini', onClick: konumumuKullan, disabled: rota.konumYukleniyor }, rota.konumYukleniyor ? 'Konum alınıyor…' : 'Konumum'),
           h('button', { class: 'mini', 'aria-pressed': String(rota.secimModu === 'bas'), onClick: () => modSec('bas') }, 'Haritadan seç'),
-          durak.value ? h('button', { class: 'mini', onClick: () => durakBaslangic(s.durakId) }, 'Seçili durak') : null,
+          durak.value && s.durakElle ? h('button', { class: 'mini', onClick: () => durakBaslangic(s.durakId) }, 'Seçili durak') : null,
         ]),
         h('input', { type: 'search', class: 'bas-ara', placeholder: 'Başlangıç yeri ara… (ör. Turgutlu Garı)', autocomplete: 'off', 'aria-label': 'Başlangıç yeri veya adres ara',
           value: rota.basQ, onInput: (e) => { rota.basQ = e.target.value; basOtomatik(); }, onKeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); basYerAra(); } } }),
+        basEslesen.value.length ? h('div', { class: 'sugg yer', role: 'group', 'aria-label': 'Başlangıç durakları' }, [h('small', { class: 'yer-baslik' }, 'Duraklar'), ...basEslesen.value.map((x) => h('button', { onClick: () => { rota.basQ = ''; rota.basYerler = []; rota.basHata = ''; clearTimeout(basZamani); durakBaslangic(x.durak_id); } }, [h('span', x.durak_adi), h('small', [x.ilce_adi, (x.hatlar || []).join(' · ')].filter(Boolean).join(' — '))]))]) : null,
         rota.basAraniyor ? h('p', { class: 'note', role: 'status' }, 'Yer aranıyor…') : null,
         rota.basYerler.length ? h('div', { class: 'sugg yer', role: 'group', 'aria-label': 'Başlangıç yeri sonuçları' }, [h('small', { class: 'yer-baslik' }, 'Başlangıç için yerler (birini seçin)'), ...rota.basYerler.map((y) => h('button', { onClick: () => basYerSec(y) }, [h('span', y.ad), h('small', y.ayrinti)]))]) : null,
         rota.basHata ? h('p', { class: 'err', role: 'status' }, rota.basHata) : null,
@@ -1638,6 +1663,7 @@ const Uygulama = {
               role: 'option', onClick: () => durakSec(x.durak_id),
             }, [h('span', [x.durak_adi, ' ', h('small', x.ilce_adi)]), h('small', (x.hatlar || []).join(' · '))]))) : null,
           ]),
+          !d ? h('p', { class: 'note' }, 'Seferleri görmek için yukarıdan bir durak arayın ya da haritada bir durağa dokunun.') : null,
           d ? h('div', { class: 'stopcard' }, [
             h('div', { class: 'stophead' }, [
               h('div', { style: { flex: 1 } }, [h('h2', d.durak_adi),
@@ -1654,6 +1680,8 @@ const Uygulama = {
             ]),
             bildirimSatiri(),
           ]) : null,
+          // Analiz bölümleri yalnızca bir durak seçiliyken anlamlı
+          ...(d ? [
           adim(2, 'Kalabalık analizi ve öneri', s.yukleniyor ? h('span', { style: { marginLeft: 'auto', fontWeight: 400 } }, 'güncelleniyor…') : null),
           oneriKarti(),
           pano(),
@@ -1661,6 +1689,7 @@ const Uygulama = {
             h('button', { 'aria-pressed': String(s.gun === k), onClick: () => { s.gun = k; profilYukle(); } }, t)))),
           gunProfili(),
           hatYorumlari(),
+          ] : []),
         ]),
         h('div', { class: 'mapwrap' }, [h('div', { id: 'harita', ref: haritaEl, role: 'application', 'aria-label': 'Hat ve durak haritası' })]),
       ]);
