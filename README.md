@@ -2,7 +2,7 @@
 
 > Salt süre değil, **maksimum konfor**.
 
-Mobiett ve Moovit gibi uygulamalar yalnızca tahmini varış süresini gösterir. iComfort ise geçmiş yolcu verisini hava durumuyla birleştirir, yaklaşan seferlerin **doluluk oranını tahmin eder** ve kullanıcıya **daha boş bir alternatif sefer önerir**.
+İETT'nin Mobiett uygulaması tahmini varış süresini ve araç konumunu gösterir, doluluk göstermez. Google Haritalar ve Moovit bazı şehirlerde doluluk gösterir; ancak bu bilgi kullanıcı bildirimlerine ya da ajansın araçlardaki yolcu sayaçlarına dayanır ve İETT'nin açık verisinde araç içi sayım yoktur. iComfort ise herkese açık gerçek İstanbulkart binişlerini hava durumuyla birleştirir, yaklaşan seferlerin **doluluk oranını tahmin eder**, kullanıcıya **daha boş bir alternatif sefer önerir** ve tahminin doğruluğunu ölçerek yayımlar ([docs/model-degerlendirme.md](docs/model-degerlendirme.md)).
 
 Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 
