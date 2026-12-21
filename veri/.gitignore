@@ -1,0 +1,9 @@
+# Büyük / yeniden üretilebilir veri: scriptlerle tekrar oluşturulur
+ham/
+canli/
+db/paket/
+
+# Python
+__pycache__/
+*.pyc
+*.tmp
