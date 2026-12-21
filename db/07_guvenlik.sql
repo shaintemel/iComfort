@@ -29,24 +29,27 @@ BEGIN
     END LOOP;
 END $$;
 
+-- Giriş rolleri parolasız oluşturulur (parolasız rol giriş yapamaz).
+-- Parolalar koda yazılmaz; kurulumun sonunda 19_rol_parolalari.sql
+-- ortam değişkenlerinden atar.
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'db_admin') THEN
-        CREATE ROLE db_admin LOGIN PASSWORD 'Degistir_Admin_123' IN ROLE rol_admin;
+        CREATE ROLE db_admin LOGIN IN ROLE rol_admin;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'operator_kullanici') THEN
-        CREATE ROLE operator_kullanici LOGIN PASSWORD 'Degistir_Op_123' IN ROLE rol_operator;
+        CREATE ROLE operator_kullanici LOGIN IN ROLE rol_operator;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'gateway_app') THEN
-        CREATE ROLE gateway_app LOGIN PASSWORD 'Degistir_App_123' IN ROLE rol_uygulama
+        CREATE ROLE gateway_app LOGIN IN ROLE rol_uygulama
                CONNECTION LIMIT 50;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ml_servis') THEN
-        CREATE ROLE ml_servis LOGIN PASSWORD 'Degistir_Ml_123' IN ROLE rol_ml_servis
+        CREATE ROLE ml_servis LOGIN IN ROLE rol_ml_servis
                CONNECTION LIMIT 5;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analist_kullanici') THEN
-        CREATE ROLE analist_kullanici LOGIN PASSWORD 'Degistir_An_123' IN ROLE rol_analist;
+        CREATE ROLE analist_kullanici LOGIN IN ROLE rol_analist;
     END IF;
 END $$;
 

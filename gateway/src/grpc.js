@@ -34,4 +34,8 @@ function ayaktaMi() {
   );
 }
 
-module.exports = { tahminEt, seferOner, ayaktaMi, ADRES };
+// Gateway'in ayırt ettiği gRPC durum kodları (NOT_FOUND -> 404, INVALID_ARGUMENT -> 400;
+// diğerleri "servis yok" sayılır ve veritabanına düşülür).
+const DURUM = grpc.status;
+
+module.exports = { tahminEt, seferOner, ayaktaMi, ADRES, DURUM };

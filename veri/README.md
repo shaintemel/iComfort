@@ -81,7 +81,7 @@ Canlı veriyi doğrudan veritabanına yazmak: `python canli_veri_toplayici.py --
 
 ## 4. Uygulamaya aktarım (`durak` şeması)
 
-`scripts/uygulamaya_aktar.py`, uygulamanın veritabanını `db/kurulum.sql` sırasıyla (01-07, functions, views, 15, 10-12, 17; yalnızca 08 hariç) kurar ve demo verisi (`db/08_ornek_veri.sql`) yerine bu katmandaki gerçek veriyle doldurur. Ayrıntılı kullanım ana README'de (*Gerçek veri modu*).
+`scripts/uygulamaya_aktar.py`, uygulamanın veritabanını `db/kurulum.sql` sırasıyla (01-07, functions, views, 15, 10-12, 17; rol parolaları 19 ile aynı ortam değişkenlerinden; yalnızca 08 hariç) kurar ve demo verisi (`db/08_ornek_veri.sql`) yerine bu katmandaki gerçek veriyle doldurur. Ayrıntılı kullanım ana README'de (*Gerçek veri modu*).
 
 | Uygulama tablosu | Kaynak | Not |
 |---|---|---|

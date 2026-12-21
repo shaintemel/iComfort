@@ -19,9 +19,10 @@ iComfort_veri/ham, canli  ──db_kur.py──►  icomfort şeması (ham + mod
 1. `python db_kur.py --sifre ...` ham CSV/JSON dosyalarını `icomfort` şemasına yükler.
 2. `python uygulamaya_aktar.py --sifre ...` uygulamanın `durak` şemasını **db/kurulum.sql ile aynı
    sırayla** kurar (01–07, functions, views, 15, 10–12, 17) ve 08 demo verisi yerine gerçek veriyi yazar.
+   Rol parolalarını `db/19_rol_parolalari.sql` ile aynı `ICOMFORT_PAROLA_*` ortam değişkenlerinden atar.
 3. `services/hava-collector` ileri saatlerin havasını Open-Meteo'dan yazar (aktarım sırasında
    Open-Meteo'ya ulaşılamazsa betik uyarır).
-4. Demo öncesi `db/19_veri_tazele.sql` ileri tarihli seferleri tazeler.
+4. Demo öncesi `db/20_veri_tazele.sql` ileri tarihli seferleri tazeler.
 
 > **Bu dalda düzeltilen hata:** `uygulamaya_aktar.py` eskiden yalnızca `db/01-07` dosyalarını
 > kuruyordu. Sonradan eklenen `functions.sql`, `views.sql`, `15_roles.sql`, `10–12` ve `17`

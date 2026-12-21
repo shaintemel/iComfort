@@ -45,6 +45,11 @@ UYG_DOSYALAR = ["01_sema.sql", "02_performans.sql", "03_fonksiyonlar.sql", "04_v
                 "05_prosedurler.sql", "06_tetikleyiciler.sql", "07_guvenlik.sql"]
 UYG_DOSYALAR_SONRA = ["functions.sql", "views.sql", "15_roles.sql", "10_canli_konum.sql",
                       "11_konum_prosedurler.sql", "12_konum_yetki.sql", "17_gateway_okuma.sql"]
+# db/19_rol_parolalari.sql psql'e özgü (\getenv) olduğu için burada çalıştırılamaz; aynı işi
+# rol_parolalari() aynı ortam değişkenleriyle yapar.
+ROL_PAROLA_ORTAM = [("db_admin", "ICOMFORT_PAROLA_ADMIN"), ("operator_kullanici", "ICOMFORT_PAROLA_OPERATOR"),
+                    ("gateway_app", "ICOMFORT_PAROLA_GATEWAY"), ("ml_servis", "ICOMFORT_PAROLA_ML"),
+                    ("analist_kullanici", "ICOMFORT_PAROLA_ANALIST")]
 
 ILCE_DUZELT = {
     "Atasehir": "Ataşehir", "Bakirköy": "Bakırköy", "Besiktas": "Beşiktaş", "Beyoglu": "Beyoğlu",
@@ -115,6 +120,19 @@ def sql_dosya_calistir(cur, yol):
         cur.execute(f.read())
 
 
+def rol_parolalari(cur):
+    """db/19_rol_parolalari.sql'in eşi: ortam değişkeni verilen rolün parolasını atar,
+    verilmeyene dokunmaz (ilk kurulumda parolasız kalır ve giriş yapamaz)."""
+    from psycopg2 import sql
+    for rol, ortam in ROL_PAROLA_ORTAM:
+        parola = os.environ.get(ortam)
+        if parola:
+            cur.execute(sql.SQL("ALTER ROLE {} PASSWORD %s").format(sql.Identifier(rol)), (parola,))
+            print(f"   {rol:18s} parola atandı")
+        else:
+            print(f"   {rol:18s} {ortam} yok, parola değiştirilmedi")
+
+
 def open_meteo(gecmis, ileri):
     """4 nokta için saatlik hava: geçmiş N gün + ileri M gün (yerel saat)."""
     ctx = ssl.create_default_context()
@@ -167,6 +185,7 @@ def main():
     print("1) Uygulama şeması kuruluyor (db/kurulum.sql sırası, 08 hariç)...")
     for f in UYG_DOSYALAR + UYG_DOSYALAR_SONRA:
         sql_dosya_calistir(cur, os.path.join(a.uygulama_db, f))
+    rol_parolalari(cur)
     c.commit()
     cur.execute("SET search_path = durak, public")
     cur.execute("SET TIME ZONE 'Europe/Istanbul'")

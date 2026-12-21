@@ -26,6 +26,7 @@ const API_TABAN = (() => {
   return 'http://localhost:8080/api/v1';
 })();
 const DEMO_ZORLA = URL_P.has('demo');
+const RM = window.RotaMantik;
 
 const HAT_RENK = { '34': '#d62839', '14M': '#1c64c8', '12': '#16955a', 'T4': '#7a3fa5',
   // gerçek veri modu (veri/scripts/uygulamaya_aktar.py): metrobüs varyantları kırmızı tonları
@@ -248,6 +249,11 @@ const Uygulama = {
       giris: { acik: false, eposta: '', sifre: '', hata: '' },
       analiz: { hava: [], perf: [], hata: '' }, kullanicilar: [], yonetimHata: '',
       profilYok: false, araclar: [], kayit: false, modelTahmin: null,
+      // Rota planlayıcı: başlangıç (konum/harita/durak) -> varış durağı -> doğrudan hatlar
+      rota: { bas: null, basDurakId: null, yakin: [], konumHata: '', konumYukleniyor: false, secimModu: null,
+        varisId: null, varisQ: '', varisAcik: false, vi: -1, sonuc: [], seciliNo: -1, yukleniyor: false, hata: '',
+        dinliyor: false, okuyor: false, sesHata: '', adim: 0, arandi: false, tercih: (localStorage.getItem('icomfort-tercih') || 'dengeli'), kalkisSaat: '', rahatNo: -1, rahatFark: null, uyari: '', son: [], takip: false, takipHata: '', basQ: '', basYerler: [], basAraniyor: false, basHata: '', takipKapali: false, canli: null, elleSon: 0, komut: false, oneriBas: [], oneriVaris: [], varisNot: '', yuruyus: null, yuruSec: 0, varisNokta: null, yuruSon: null, yuruSonSec: 0, yerler: [], yerAraniyor: false, yerHata: '' },
+      yaziBoyu: Math.min(Math.max(+(localStorage.getItem('icomfort-yazi') || 0), 0), 3),
     });
     if (!['yolculuk', 'analiz', 'yonetim'].includes(s.sekme)) s.sekme = 'yolculuk';
 
@@ -273,9 +279,11 @@ const Uygulama = {
     const secHat = computed(() => s.hatlar.find((x) => x.hat_id === s.hatId) || null);
     const durakAd = (id) => s.duraklar.find((d) => d.durak_id === id)?.durak_adi || '';
     const hedef = (kod, yon) => { const g = hatByKod.value[kod]?.guzergah?.[yon]; return g ? durakAd(g.duraklar[g.duraklar.length - 1]) : ''; };
+    // Aksansız yazım da bulunur: "kadikoy" -> Kadıköy
+    const katla = (t) => String(t || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ç/g, 'c').replace(/ğ/g, 'g').trim();
     const eslesen = computed(() => {
-      const q = s.q.trim().toLocaleLowerCase('tr');
-      return q ? s.duraklar.filter((d) => d.durak_adi.toLocaleLowerCase('tr').includes(q)).slice(0, 8) : [];
+      const q = katla(s.q);
+      return q ? s.duraklar.filter((d) => katla(d.durak_adi).includes(q)).slice(0, 8) : [];
     });
     const favMi = computed(() => s.favoriler.find((f) => f.durak_id === s.durakId && (f.hat_id ?? null) === (s.hatId ?? null)));
 
@@ -328,6 +336,617 @@ const Uygulama = {
     }
     function hatSec(id) { s.hatId = s.hatId === id ? null : id; seferleriYukle(); }
 
+    // ==================== Rota planlayıcı ====================
+    // Başlangıç: tarayıcı konumu, haritaya dokunma ya da bir durak. Varış: durak.
+    // Önce gateway'in GET /routes ucu denenir; yoksa (404) aynı biçimde sonuç, yüklü
+    // hat güzergâhlarından ve mevcut uçlardan tarayıcıda hesaplanır.
+    const haversine = (a, b, c, d) => 6371 * 2 * Math.asin(Math.sqrt(Math.sin(((c - a) * Math.PI) / 360) ** 2 +
+      Math.cos((a * Math.PI) / 180) * Math.cos((c * Math.PI) / 180) * Math.sin(((d - b) * Math.PI) / 360) ** 2));
+    const mesafeYaz = (k) => (k < 1 ? `${Math.round(k * 100) * 10} m` : `${k.toFixed(1).replace('.', ',')} km`);
+    const mesafeSes = (k) => (k < 1 ? `${Math.max(Math.round(k * 100) * 10, 10)} metre` : `${k.toFixed(1).replace('.', ' virgül ')} kilometre`);
+    const rota = s.rota;
+    const secili = computed(() => rota.sonuc[rota.seciliNo] || null);
+    const varisEslesen = computed(() => {
+      const q = katla(rota.varisQ);
+      return q ? s.duraklar.filter((d) => katla(d.durak_adi).includes(q)).slice(0, 8) : [];
+    });
+
+    async function yakinBul(lat, lng) {
+      let liste = [];
+      try { liste = (await api('GET', `/stops?lat=${lat}&lng=${lng}&r=2`)).map(durakNormal); } catch { /* aşağıda yerel hesap */ }
+      if (!liste.length) liste = s.duraklar;
+      return liste.map((d) => ({ ...d, mesafe_km: d.mesafe_km != null ? +d.mesafe_km : haversine(lat, lng, d.enlem, d.boylam) }))
+        .sort((a, b) => a.mesafe_km - b.mesafe_km).slice(0, 5);
+    }
+    async function baslangicAyarla(enlem, boylam, ad, kaynak, durakId = null) {
+      rota.konumHata = ''; rota.sonuc = []; rota.seciliNo = -1; rota.hata = '';
+      rota.bas = { enlem, boylam, ad, kaynak }; haritaGit(enlem, boylam);
+      rota.yakin = await yakinBul(enlem, boylam);
+      rota.basDurakId = durakId ?? rota.yakin[0]?.durak_id ?? null; yuruyusYukle();
+      const en = rota.yakin[0];
+      if (kaynak === 'konum' && en && en.mesafe_km > 5)
+        rota.konumHata = `Konumunuz toplu taşıma ağımızın dışında (en yakın durak ${mesafeYaz(en.mesafe_km)} uzakta). Varışı yazarak ya da haritadan seçerseniz yürüyüş rotası verilir.`;
+      rotaSifirla();
+    }
+    // Konum: en fazla 10 sn içinde gelen en doğru ölçüm kullanılır (≤50 m gelirse hemen). Doğruluk yarıçapı gösterilir.
+    let konumIzleme = null;
+    function konumumuKullan() {
+      rota.konumHata = ''; rota.secimModu = null;
+      if (!navigator.geolocation) { rota.konumHata = 'Bu tarayıcı konum almayı desteklemiyor. Başlangıç yeri arayın ya da haritadan seçin.'; rota.secimModu = 'bas'; return; }
+      rota.konumYukleniyor = true;
+      let en = null, bitti = false, zaman = null;
+      const bitir = async () => {
+        if (bitti) return; bitti = true; clearTimeout(zaman); if (konumIzleme != null) { navigator.geolocation.clearWatch(konumIzleme); konumIzleme = null; }
+        rota.konumYukleniyor = false;
+        if (!en) { rota.konumHata = 'Konum alınamadı. Başlangıç yeri arayın ya da haritadan seçin.'; rota.secimModu = 'bas'; return; }
+        const { latitude: lat, longitude: lng, accuracy: dg } = en.coords;
+        let ad = 'Konumunuz';
+        try { // bulunduğunuz yerin adı, doğru yeri aldığımızı görebilmeniz için
+          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=tr&lat=${lat}&lon=${lng}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
+          const j = await r.json(); const a = j.address || {};
+          const yer = [a.road || a.neighbourhood || a.suburb, a.town || a.city_district || a.city || a.county].filter(Boolean).join(', ');
+          if (yer) ad = `Konumunuz · ${yer}`;
+        } catch { /* adsız devam */ }
+        await baslangicAyarla(lat, lng, ad, 'konum');
+        if (rota.bas) rota.bas.dogruluk = dg;
+        if (dg > 300) rota.konumHata = `Konum yaklaşık alındı (±${Math.round(dg)} m). Bilgisayarlarda konum Wi-Fi/IP'den tahmin edilir; telefonda GPS ile daha doğrudur. Yanlışsa başlangıç yerini arayın ya da haritadan seçin.`;
+        if (harita) harita.setView([lat, lng], dg < 200 ? 16 : 14, { animate: !azHareket });
+      };
+      konumIzleme = navigator.geolocation.watchPosition((p) => {
+        if (!en || p.coords.accuracy < en.coords.accuracy) en = p;
+        if (p.coords.accuracy <= 50) bitir();
+      }, (e) => {
+        if (en) { bitir(); return; }
+        bitti = true; clearTimeout(zaman); if (konumIzleme != null) { navigator.geolocation.clearWatch(konumIzleme); konumIzleme = null; }
+        rota.konumYukleniyor = false;
+        rota.konumHata = e.code === 1 ? 'Konum izni verilmedi. Başlangıç yeri arayın ya da haritadan seçin.' : 'Konum alınamadı. Başlangıç yeri arayın ya da haritadan seçin.';
+        rota.secimModu = 'bas';
+      }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+      zaman = setTimeout(bitir, 10000);
+    }
+    function durakBaslangic(id) { const d = s.duraklar.find((x) => x.durak_id === id); if (d) baslangicAyarla(d.enlem, d.boylam, d.durak_adi, 'durak', id); }
+    function basDurakSec(id) { rota.basDurakId = id; yuruyusYukle(); rotaSifirla(); }
+    function modSec(m) { rota.secimModu = rota.secimModu === m ? null : m; }
+    function durakTiklandi(id) {
+      if (rota.secimModu === 'varis') return varisSec(id);
+      if (rota.secimModu === 'bas') { rota.secimModu = null; return durakBaslangic(id); }
+      durakSec(id);
+    }
+    function varisSec(id) {
+      { const vd0 = s.duraklar.find((d) => d.durak_id === id); if (vd0) haritaGit(vd0.enlem, vd0.boylam); }
+      rota.varisId = id; rota.varisQ = ''; rota.varisAcik = false; rota.vi = -1; rota.secimModu = null; rota.sesHata = ''; rota.varisNot = ''; rota.varisNokta = null; rota.yerler = []; rota.yerHata = '';
+      rotaSifirla();
+    }
+    function varisNoktaSec(enlem, boylam, ad) {
+      const en = s.duraklar.map((d) => ({ d, km: haversine(enlem, boylam, d.enlem, d.boylam) })).sort((a, b) => a.km - b.km)[0]; if (!en) return;
+      rota.varisNokta = { enlem, boylam, ad: ad || 'Seçilen nokta' }; rota.varisId = en.d.durak_id; haritaGit(enlem, boylam);
+      rota.varisQ = ''; rota.varisAcik = false; rota.vi = -1; rota.secimModu = null; rota.sesHata = ''; rota.yerler = []; rota.yerHata = '';
+      rota.varisNot = `${rota.varisNokta.ad} hat dışında olabilir: rota, noktaya yakın duraklardan en uygun olanında inmenizi önerir, kalan yolu yürürsünüz.`;
+      rotaSifirla();
+    }
+    function rotaTemizle() { Object.assign(rota, { bas: null, basDurakId: null, yakin: [], varisId: null, varisQ: '', sonuc: [], seciliNo: -1, hata: '', konumHata: '', secimModu: null, sesHata: '', oneriBas: [], oneriVaris: [], varisNot: '', yuruyus: null, yuruSec: 0, varisNokta: null, yuruSon: null, yuruSonSec: 0, yerler: [], yerAraniyor: false, yerHata: '', arandi: false }); }
+    function yerDegistir() {
+      const eski = rota.basDurakId, yeni = rota.varisId; if (!eski || !yeni) return;
+      const d = s.duraklar.find((x) => x.durak_id === yeni);
+      rota.bas = { enlem: d.enlem, boylam: d.boylam, ad: d.durak_adi, kaynak: 'durak' };
+      rota.yakin = [{ ...d, mesafe_km: 0 }]; rota.basDurakId = yeni; rota.varisId = eski;
+      rotaSifirla();
+    }
+
+    const rotaNormal = (x) => {
+      const en = sayi(x.en_yuksek_doluluk);
+      return { ...x, tip: x.tip || 'dogrudan', binis_durak_id: x.binis_durak_id ?? x['biniş_durak_id'], durak_sayisi: +x.durak_sayisi, sure_dk: +x.sure_dk,
+        en_yuksek_doluluk: en, seviye: SEVIYE_RENK[x.seviye] ? x.seviye : seviye(en),
+        doluluk_profili: (x.doluluk_profili || []).map((p) => ({ durak_id: p.durak_id, oran: sayi(p.oran) })),
+        sonraki_sefer: x.sonraki_sefer ? { ...x.sonraki_sefer, bekleme_dk: sayi(x.sonraki_sefer.bekleme_dk) } : null };
+    };
+    const profilOnbellek = new Map();
+    function profilOnbellekten(durakId, kod, gun) {
+      const k = `${durakId}|${kod}|${gun}`;
+      if (!profilOnbellek.has(k)) profilOnbellek.set(k, api('GET', `/stops/${durakId}/profile?gun=${gun}&hat_kodu=${encodeURIComponent(kod)}`)
+        .then((rows) => Object.fromEntries(rows.map((p) => [p.saat, sayi(p.ort_oran)]))).catch(() => null));
+      return profilOnbellek.get(k);
+    }
+    const AKTARMA_DK = 5;
+    // Seçilen kalkış saati (HH:MM) yoksa null = şimdi
+    const kalkisHedefMs = () => (rota.kalkisSaat ? RM.sonrakiSaatMs(rota.kalkisSaat) : null);
+    // Bir hattın iki durağı arasındaki bölüm; sabit kalkış zamanı verilirse sefer aranmaz, geçmiş saatlik ortalama kullanılır
+    async function parcaKur({ ht, yon, g, i, j }, kalkisMs = null) {
+      let seferler = [];
+      if (!kalkisMs) {
+        try {
+          const l = await api('GET', `/lines/${encodeURIComponent(ht.hat_kodu)}/alternatives?stop_id=${g.duraklar[i]}&pencere_dk=90`);
+          seferler = l.filter((x) => x.hat_kodu === ht.hat_kodu && x.yon === yon).sort((a, b) => new Date(a.varis_zamani) - new Date(b.varis_zamani)).slice(0, 3);
+        } catch { /* sefer bulunamadı: kart "yakın sefer yok" gösterir */ }
+      }
+      const sf = seferler[0] || null;
+      const kMs = kalkisMs || (sf ? Date.parse(sf.varis_zamani) : Date.now());
+      const gun = istGunTipi(kMs) ? 'hafta_sonu' : 'hafta_ici';
+      const idler = g.duraklar.slice(i, j + 1);
+      const profiller = await Promise.all(idler.map((id) => profilOnbellekten(id, ht.hat_kodu, gun)));
+      // biniş durağı için sefer tahmini, diğer duraklar için geçmiş saatlik ortalama
+      const dp = idler.map((id, n) => {
+        const ms = kMs + (g.varis_dk[i + n] - g.varis_dk[i]) * 60e3;
+        const oran = n === 0 && sf?.tahmini_oran != null ? sayi(sf.tahmini_oran) : (profiller[n]?.[istSaat(ms)] ?? null);
+        return { durak_id: id, oran };
+      });
+      const oranlar = dp.map((p) => p.oran).filter((o) => o != null);
+      const en = oranlar.length ? Math.max(...oranlar) : null;
+      return { tip: 'dogrudan', hat_kodu: ht.hat_kodu, yon, binis_durak_id: g.duraklar[i], inis_durak_id: g.duraklar[j], durak_sayisi: j - i,
+        sure_dk: g.varis_dk[j] - g.varis_dk[i], en_yuksek_doluluk: en, seviye: seviye(en), doluluk_profili: dp,
+        sonraki_sefer: sf ? { sefer_id: sf.sefer_id, kalkis: sf.varis_zamani, bekleme_dk: sayi(sf.bekleme_dk) } : null,
+        seferler: seferler.map((x) => ({ kalkis: x.varis_zamani, bekleme_dk: sayi(x.bekleme_dk), oran: sayi(x.tahmini_oran) })),
+        tahmini_kalkis: kalkisMs || null };
+    }
+    async function rotaYerel(from, to) {
+      const adaylar = [];
+      for (const ht of s.hatlar) for (const yon of ['G', 'D']) {
+        const g = ht.guzergah?.[yon]; if (!g) continue;
+        const i = g.duraklar.indexOf(from), j = g.duraklar.indexOf(to);
+        if (i >= 0 && j > i) adaylar.push({ ht, yon, g, i, j });
+      }
+      const z = kalkisHedefMs();
+      return Promise.all(adaylar.map((c) => parcaKur(c, z)));
+    }
+    // Doğrudan hat yoksa tek aktarmalı rotalar (hat güzergâhlarından, istemci tarafında)
+    async function aktarmaliBul(from, to) {
+      const z = kalkisHedefMs();
+      return Promise.all(RM.aktarmaliAdaylar(s.hatlar, from, to, 2).map(async (a) => {
+        const p1 = await parcaKur(a.p1, z);
+        const z1 = z || (p1.sonraki_sefer ? Date.parse(p1.sonraki_sefer.kalkis) : Date.now());
+        const p2 = await parcaKur(a.p2, z1 + (p1.sure_dk + AKTARMA_DK) * 60e3);
+        const en = [p1.en_yuksek_doluluk, p2.en_yuksek_doluluk].filter((o) => o != null), mx = en.length ? Math.max(...en) : null;
+        const toplam = p1.sure_dk + p2.sure_dk + AKTARMA_DK;
+        return { tip: 'aktarmali', hat_kodu: p1.hat_kodu, hat1_kodu: p1.hat_kodu, hat2_kodu: p2.hat_kodu, aktarma_durak_id: a.x, aktarma_durak_adi: durakAd(a.x),
+          aktarma_bekleme_dk: AKTARMA_DK, toplam_sure_dk: toplam, sure_dk: toplam, durak_sayisi: p1.durak_sayisi + p2.durak_sayisi,
+          binis_durak_id: from, inis_durak_id: to, en_yuksek_doluluk: mx, seviye: seviye(mx), sonraki_sefer: p1.sonraki_sefer, seferler: p1.seferler,
+          tahmini_kalkis: p1.tahmini_kalkis, parcalar: [p1, p2], doluluk_profili: [...p1.doluluk_profili, ...p2.doluluk_profili] };
+      }));
+    }
+    // Doğrudan hat yoksa: yakın başka bir duraktan ya da varışa yakın başka bir durağa doğrudan hat var mı?
+    const dogrudanVarMi = (a, b) => s.hatlar.some((ht) => ['G', 'D'].some((y) => {
+      const g = ht.guzergah?.[y]; if (!g) return false;
+      const i = g.duraklar.indexOf(a), j = g.duraklar.indexOf(b); return i >= 0 && j > i;
+    }));
+    function alternatifOner() {
+      rota.oneriBas = rota.yakin.filter((d) => d.durak_id !== rota.basDurakId && dogrudanVarMi(d.durak_id, rota.varisId))
+        .map((d) => ({ durak_id: d.durak_id, durak_adi: d.durak_adi, mesafe_km: d.mesafe_km }));
+      const v = s.duraklar.find((d) => d.durak_id === rota.varisId);
+      rota.oneriVaris = !v ? [] : s.duraklar.filter((d) => d.durak_id !== v.durak_id && dogrudanVarMi(rota.basDurakId, d.durak_id))
+        .map((d) => ({ durak_id: d.durak_id, durak_adi: d.durak_adi, mesafe_km: haversine(v.enlem, v.boylam, d.enlem, d.boylam) }))
+        .filter((d) => d.mesafe_km <= 2).sort((a, b) => a.mesafe_km - b.mesafe_km).slice(0, 3);
+    }
+    // Hat dışı yer arama: OpenStreetMap Nominatim (yalnızca kullanıcı arama düğmesine basınca çağrılır)
+    // Durak adlarının yanında, yazmayı bırakınca bir kez de Türkiye genelinde yer/adres araması yapılır
+    let yerZamani = null;
+    function yerOtomatik() {
+      clearTimeout(yerZamani); rota.yerler = []; rota.yerHata = '';
+      yerZamani = setTimeout(() => { if (rota.varisQ.trim().length >= 4) yerAra(); }, 900);
+    }
+    async function yerGetir(q, merkez) {
+      // Başlangıç seçiliyse arama onun çevresine öncelik verir; yoksa önceliksiz (Türkiye genelinde en önemli eşleşme)
+      const vb = merkez ? `&viewbox=${merkez.boylam - 0.5},${merkez.enlem + 0.4},${merkez.boylam + 0.5},${merkez.enlem - 0.4}` : '';
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=tr&accept-language=tr${vb}&q=${encodeURIComponent(q)}`,
+        { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+      const j = await r.json();
+      return j.map((x) => ({ ad: (x.name || x.display_name.split(',')[0]).trim(), ayrinti: x.display_name.split(',').slice(1, 4).join(',').trim(), enlem: +x.lat, boylam: +x.lon }));
+    }
+    async function yerAra() {
+      const q = rota.varisQ.trim(); if (q.length < 3) return;
+      rota.yerAraniyor = true; rota.yerHata = ''; rota.yerler = [];
+      try {
+        rota.yerler = await yerGetir(q, rota.bas);
+        if (!rota.yerler.length) rota.yerHata = `“${q}” için yer bulunamadı. Haritadan nokta seçmeyi deneyin.`;
+      } catch { rota.yerHata = 'Yer araması şu an çalışmıyor. Haritadan nokta seçebilirsiniz.'; }
+      finally { rota.yerAraniyor = false; rota.varisAcik = true; }
+    }
+    // Başlangıç için yer/adres araması (Türkiye geneli)
+    let basZamani = null;
+    function basOtomatik() { clearTimeout(basZamani); rota.basYerler = []; rota.basHata = ''; basZamani = setTimeout(basYerAra, 900); }
+    async function basYerAra() {
+      const q = rota.basQ.trim(); if (q.length < 3) return;
+      rota.basAraniyor = true; rota.basHata = ''; rota.basYerler = [];
+      try {
+        rota.basYerler = await yerGetir(q, rota.bas);
+        if (!rota.basYerler.length) rota.basHata = `“${q}” için yer bulunamadı.`;
+      } catch { rota.basHata = 'Yer araması şu an çalışmıyor. Haritadan nokta seçebilirsiniz.'; }
+      finally { rota.basAraniyor = false; }
+    }
+    async function basYerSec(y) { rota.basQ = ''; rota.basYerler = []; rota.basHata = ''; rota.secimModu = null; await baslangicAyarla(y.enlem, y.boylam, y.ad, 'harita'); }
+    // -------------------- Kayıtlar: Ev/İş, son rotalar, paylaşım --------------------
+    const kayitOku = (k, v) => { try { return JSON.parse(localStorage.getItem(k)) ?? v; } catch { return v; } };
+    const kayitYaz = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* kota */ } };
+    rota.kayitli = kayitOku('icomfort-yerler', {}); rota.son = kayitOku('icomfort-son', []);
+    const basOzet = () => (rota.bas ? { ad: rota.bas.ad, enlem: rota.bas.enlem, boylam: rota.bas.boylam, kaynak: rota.bas.kaynak, durakId: rota.bas.kaynak === 'durak' ? rota.basDurakId : null } : null);
+    const varisOzet = () => {
+      if (rota.varisNokta) return { ad: rota.varisNokta.ad, enlem: rota.varisNokta.enlem, boylam: rota.varisNokta.boylam, nokta: true };
+      const d = s.duraklar.find((x) => x.durak_id === rota.varisId); return d ? { ad: d.durak_adi, enlem: d.enlem, boylam: d.boylam, durakId: d.durak_id } : null;
+    };
+    function sonKaydet() {
+      const b = basOzet(), v = varisOzet(); if (!b || !v || !rota.sonuc.length) return;
+      const anahtar = (r) => `${r.bas.ad}>${r.varis.ad}`;
+      rota.son = [{ bas: b, varis: v }, ...rota.son.filter((r) => anahtar(r) !== `${b.ad}>${v.ad}`)].slice(0, 5); kayitYaz('icomfort-son', rota.son);
+    }
+    function yerKaydet(tur) { const v = varisOzet(); if (!v) return; rota.kayitli = { ...rota.kayitli, [tur]: v }; kayitYaz('icomfort-yerler', rota.kayitli); }
+    function varisKur(v) { if (v.nokta) varisNoktaSec(v.enlem, v.boylam, v.ad); else varisSec(v.durakId); }
+    async function yereGit(tur) {
+      const v = rota.kayitli[tur]; if (!v) return; varisKur(v);
+      if (rota.basDurakId) rotaBul(); else rota.varisNot = `${v.ad} varış olarak seçildi. Başlangıç seçip Rota bul'a basın.`;
+    }
+    async function sonaGit(r) {
+      if (r.bas.durakId) durakBaslangic(r.bas.durakId); else await baslangicAyarla(r.bas.enlem, r.bas.boylam, r.bas.ad, r.bas.kaynak || 'harita');
+      varisKur(r.varis); await nextTick(); rotaBul();
+    }
+    async function paylas() {
+      const b = basOzet(), v = varisOzet(), x = rota.sonuc[Math.max(rota.seciliNo, 0)]; if (!b || !v || !x) return;
+      const link = !rota.varisNokta && rota.basDurakId ? `${location.origin}${location.pathname}?r=${rota.basDurakId},${rota.varisId}` : location.origin + location.pathname;
+      const hat = x.tip === 'yuruyus' ? 'yürüyerek' : x.tip === 'aktarmali' ? `${x.hat1_kodu} + ${x.hat2_kodu}` : `${x.hat_kodu} hattı`;
+      const metin = `iComfort rotası: ${b.ad} → ${v.ad}, ${hat}, yaklaşık ${(x.sonraki_sefer?.bekleme_dk || 0) + (x.sure_dk ?? x.toplam_sure_dk) + (x.inis_yuru_dk || 0)} dk, en yüksek doluluk ${x.en_yuksek_doluluk != null ? '%' + Math.round(x.en_yuksek_doluluk) : 'bilinmiyor'}.`;
+      try {
+        if (navigator.share) await navigator.share({ title: 'iComfort rotası', text: metin, url: link });
+        else { await navigator.clipboard.writeText(`${metin} ${link}`); rota.varisNot = 'Rota metni ve bağlantısı panoya kopyalandı.'; }
+      } catch (e) { if (e?.name !== 'AbortError') rota.varisNot = 'Paylaşım açılamadı; rotayı elle kopyalayabilirsiniz.'; }
+    }
+    let rotaSayac = 0;
+    // Seçim değişince eski sonuçlar silinir; arama yalnızca "Rota bul" düğmesiyle yapılır
+    function rotaSifirla() {
+      rotaSayac++; takipDurdur(); Object.assign(rota, { sonuc: [], seciliNo: -1, hata: '', oneriBas: [], oneriVaris: [], yukleniyor: false, arandi: false });
+    }
+    async function rotaBul() {
+      rota.arandi = true;
+      rota.sonuc = []; rota.seciliNo = -1; rota.hata = ''; rota.oneriBas = []; rota.oneriVaris = [];
+      if (!rota.basDurakId || !rota.varisId) return;
+      if (!rota.varisNokta && rota.basDurakId === rota.varisId) {
+        const yakinMi = rota.bas && rota.bas.kaynak !== 'durak';
+        rota.hata = `Başlangıç durağınız (${durakAd(rota.varisId)}) varış durağıyla aynı${yakinMi ? ': zaten varış durağına yakınsınız' : ''}. ${rota.yakin.length > 1 ? 'Yakın duraklar listesinden başka bir durak seçin ya da varışı değiştirin.' : 'Varışı değiştirin.'}`;
+        return;
+      }
+      const rotaGetir = async (from, to) => {
+        let l;
+        // Sunucunun aktarmalı sonucu farklı biçimde (parcalar yok): yalnızca doğrudan olanlar alınır, aktarma aşağıda hesaplanır.
+        // Kalkış saati seçiliyse sunucu yerine tarayıcıdaki hesap kullanılır.
+        try { l = kalkisHedefMs() ? await rotaYerel(from, to) : (await api('GET', `/routes?from=${from}&to=${to}`)).filter((x) => x.tip !== 'aktarmali').map(rotaNormal); }
+        catch (e) { if (![404, 405, 501].includes(e.durum)) throw e; l = await rotaYerel(from, to); }
+        return l.length ? l : aktarmaliBul(from, to);
+      };
+      const noktadan = !!rota.bas && rota.bas.kaynak !== 'durak';   // başlangıç bir konum/nokta: yürüyüş rotası da hesaplanabilir
+      // Varış toplu taşıma ağının (İstanbul) dışındaysa da yalnızca yürüyüş hesaplanır
+      const varisUzak = !!rota.varisNokta && Math.min(...s.duraklar.map((d) => haversine(rota.varisNokta.enlem, rota.varisNokta.boylam, d.enlem, d.boylam))) > 5;
+      const agDisi = (noktadan && (rota.yakin[0]?.mesafe_km ?? 0) > 5) || varisUzak;
+      let adaylar = [];
+      if (rota.varisNokta && !agDisi) {
+        const n = rota.varisNokta;
+        adaylar = s.duraklar.map((d) => ({ d, km: haversine(n.enlem, n.boylam, d.enlem, d.boylam) })).sort((a, b) => a.km - b.km)
+          .filter((x, i) => i === 0 || x.km <= 1.5).slice(0, 4).filter((x) => x.d.durak_id !== rota.basDurakId);
+        if (!adaylar.length && !noktadan) { rota.hata = 'Varış noktası başlangıç durağınıza çok yakın; yürüyerek gidebilirsiniz.'; return; }
+      }
+      // Konum toplu taşıma ağının dışındaysa (>5 km) yalnızca yürüyüş; ağ içinde de nokta varışta yürüyüş seçeneği eklenir
+      if (agDisi && !rota.varisNokta) { rota.hata = 'Konumunuz toplu taşıma ağımızın dışında. Varış olarak bir yer arayın ya da haritadan nokta seçin; yürüyüş rotası verilir.'; return; }
+      const kimlik = ++rotaSayac; rota.yukleniyor = true;
+      try {
+        let liste;
+        let yuruyusRotasi = null;
+        if (rota.bas && rota.varisNokta && (noktadan || varisUzak)) {
+          const y = await yuruGetir(rota.bas.enlem, rota.bas.boylam, rota.varisNokta.enlem, rota.varisNokta.boylam), c = y.secenekler[0];
+          if (agDisi && c.mesafe_m > 15000) { if (kimlik === rotaSayac) rota.hata = `Bu iki nokta arasında toplu taşıma verimiz yok (yalnızca İstanbul) ve yürüyüş için çok uzak (${Math.round(c.mesafe_m / 1000)} km). Aynı şehir içinde iki nokta seçin.`; return; }
+          yuruyusRotasi = { tip: 'yuruyus', hat_kodu: 'Yürü', yuru: y, sure_dk: c.sure_dk, mesafe_m: c.mesafe_m, durak_sayisi: 0, en_yuksek_doluluk: null, seviye: null, sonraki_sefer: null, binis_durak_id: null, inis_durak_id: null };
+        }
+        if (agDisi) liste = [yuruyusRotasi];
+        else if (rota.varisNokta) {
+          const parca = await Promise.all(adaylar.map(async (a) => {
+            try { return (await rotaGetir(rota.basDurakId, a.d.durak_id)).map((x) => ({ ...x, inis_yuru_m: Math.round(a.km * 1300), inis_yuru_dk: Math.max(Math.ceil(a.km * 1300 / 80), 1) })); } catch { return []; }
+          }));
+          liste = parca.flat();
+        } else liste = await rotaGetir(rota.basDurakId, rota.varisId);
+        if (yuruyusRotasi && !agDisi) liste = [...liste, yuruyusRotasi];
+        if (kimlik !== rotaSayac) return;
+        const toplam = (x) => x.tip === 'yuruyus' ? x.sure_dk : (x.sonraki_sefer ? x.sonraki_sefer.bekleme_dk : x.tahmini_kalkis ? 0 : 999) + (x.sure_dk ?? x.toplam_sure_dk ?? 0) + (x.inis_yuru_dk || 0);
+        // Tercih: hızlı = yalnızca süre; dengeli/rahat = %50 üstü dolulukta her puan için ek ceza
+        const ceza = { hizli: 0, dengeli: 0.3, rahat: 1 }[rota.tercih] ?? 0.3;
+        const puan = (x) => toplam(x) + ceza * Math.max((x.en_yuksek_doluluk ?? 50) - 50, 0);
+        rota.sonuc = liste.sort((a, b) => puan(a) - puan(b) || toplam(a) - toplam(b)).slice(0, 3);
+        const ron = rota.sonuc.map((x) => x.en_yuksek_doluluk ?? 999), rk = ron.indexOf(Math.min(...ron));
+        rota.rahatNo = rk > 0 && ron[rk] < ron[0] ? rk : -1;
+        rota.rahatFark = rota.rahatNo > 0 ? { dk: toplam(rota.sonuc[rk]) - toplam(rota.sonuc[0]), oran: Math.round(ron[0] - ron[rk]) } : null;
+        sonKaydet();
+        if (rota.sonuc.length === 1) rotaSec(0); else if (rota.sonuc.length) rotaSigdir(rota.sonuc[0]);
+        if (!rota.sonuc.length) alternatifOner();
+      } catch (e) { if (kimlik === rotaSayac) rota.hata = gorunum.cevrimici ? `Rota hesaplanamadı (${e.message}). Biraz sonra “Rotayı yeniden bul”a basın.` : 'İnternet bağlantısı yok. Bağlantı gelince “Rotayı yeniden bul”a basın.'; }
+      finally { if (kimlik === rotaSayac) rota.yukleniyor = false; }
+    }
+    const rotaParcalari = (x) => (!x ? [] : x.tip === 'aktarmali' ? x.parcalar || [] : [x]);
+    function parcaDuraklari(x) {
+      const g = s.hatlar.find((y) => y.hat_kodu === x.hat_kodu)?.guzergah?.[x.yon]; if (!g) return [];
+      const i = g.duraklar.indexOf(x.binis_durak_id), j = g.duraklar.indexOf(x.inis_durak_id);
+      return i >= 0 && j > i ? g.duraklar.slice(i, j + 1) : [];
+    }
+    const rotaDuraklari = (x) => rotaParcalari(x).flatMap(parcaDuraklari).filter((id, k, a) => k === 0 || id !== a[k - 1]);
+
+    // -------------------- Yürüyüş: başlangıç noktasından biniş durağına --------------------
+    // OpenStreetMap yaya yönlendirme servisinden (routing.openstreetmap.de) sokak sokak yol alınır.
+    // Yalnızca kullanıcı bir başlangıç noktası seçince çağrılır; ulaşılamazsa kuş uçuşundan tahmin edilir.
+    const yuruOnbellek = new Map();
+    const EYLEM = { 'slight left': 'Hafif sola dön', 'slight right': 'Hafif sağa dön', 'sharp left': 'Keskin sola dön', 'sharp right': 'Keskin sağa dön',
+      left: 'Sola dön', right: 'Sağa dön', straight: 'Düz devam et', uturn: 'Geri dön' };
+    const yuruEylem = (st) => st.maneuver.type === 'depart' ? 'Yola çık' : st.maneuver.type === 'arrive' ? 'Varış' :
+      (EYLEM[st.maneuver.modifier] || 'Devam et');
+    const yuruTahmin = (km) => ({ kaynak: 'tahmin', secenekler: [{ mesafe_m: Math.round(km * 1300), sure_dk: Math.max(Math.ceil(km * 1300 / 80), 1), donus: null, adimlar: [], geo: [] }] });
+    async function yuruGetir(lat1, lng1, lat2, lng2) {
+      const km = haversine(lat1, lng1, lat2, lng2);
+      const anahtar = [lat1, lng1, lat2, lng2].map((v) => (+v).toFixed(5)).join(',');
+      if (yuruOnbellek.has(anahtar)) return yuruOnbellek.get(anahtar);
+      let sonuc;
+      try {
+        const r = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${lng1},${lat1};${lng2},${lat2}?overview=full&geometries=geojson&steps=true&alternatives=true`,
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+        const j = await r.json();
+        if (j.code !== 'Ok' || !j.routes?.length) throw new Error('yol yok');
+        const sec = j.routes.slice(0, 3).map((x) => {
+          // Adı olmayan 25 m altı kısa parçalar bir sonraki adıma katılır (liste okunaklı kalsın)
+          const adimlar = []; let tasan = 0;
+          for (const st of (x.legs[0]?.steps || []).filter((y) => y.maneuver.type !== 'arrive' && y.distance >= 1)) {
+            if (!st.name && st.distance < 25) { tasan += st.distance; continue; }
+            adimlar.push({ eylem: yuruEylem(st), ad: st.name || '', mesafe_m: Math.round(st.distance + tasan) }); tasan = 0;
+          }
+          return { mesafe_m: Math.round(x.distance), sure_dk: Math.max(Math.round(x.duration / 60), 1), donus: adimlar.filter((a) => a.eylem !== 'Devam et' && a.eylem !== 'Yola çık').length,
+            adimlar, geo: x.geometry.coordinates.map(([ln, lt]) => [lt, ln]) };
+        }).sort((a, b) => a.mesafe_m - b.mesafe_m);
+        sonuc = { kaynak: 'servis', secenekler: sec };
+      } catch { sonuc = yuruTahmin(km); }
+      yuruOnbellek.set(anahtar, sonuc);
+      return sonuc;
+    }
+    async function yuruyusYukle() {
+      rota.yuruyus = null; rota.yuruSec = 0;
+      const bd = s.duraklar.find((d) => d.durak_id === rota.basDurakId);
+      if (!rota.bas || rota.bas.kaynak === 'durak' || !bd) return;
+      if ((rota.yakin[0]?.mesafe_km ?? 0) > 5) return;   // en yakın durak çok uzak: oraya yürünmez
+      const bas = { ...rota.bas }, id = rota.basDurakId;
+      const sonuc = await yuruGetir(bas.enlem, bas.boylam, bd.enlem, bd.boylam);
+      if (rota.basDurakId === id && rota.bas && rota.bas.enlem === bas.enlem && rota.bas.boylam === bas.boylam) rota.yuruyus = sonuc;
+    }
+    // Son yürüyüş: inilen duraktan varış noktasına
+    async function yuruSonYukle() {
+      rota.yuruSon = null; rota.yuruSonSec = 0;
+      const x = secili.value, n = rota.varisNokta; if (!x || !n) return;
+      if (x.tip === 'yuruyus') { rota.yuruSon = x.yuru; return; }
+      if (x.tip === 'aktarmali') return;
+      const d = s.duraklar.find((y) => y.durak_id === x.inis_durak_id); if (!d) return;
+      const sonuc = await yuruGetir(d.enlem, d.boylam, n.enlem, n.boylam);
+      if (secili.value === x && rota.varisNokta === n) rota.yuruSon = sonuc;
+    }
+    const yuruSonSecili = () => rota.yuruSon?.secenekler?.[rota.yuruSonSec] || null;
+    const yuruSecili = () => rota.yuruyus?.secenekler?.[rota.yuruSec] || null;
+    const yuruOzet = (y) => `yaklaşık ${y.sure_dk} dk · ${y.mesafe_m >= 1000 ? (y.mesafe_m / 1000).toFixed(1).replace('.', ',') + ' km' : y.mesafe_m + ' m'}`;
+    function yuruPaneli(y = rota.yuruyus, secNo = rota.yuruSec, secYaz = (k) => { rota.yuruSec = k; }) { if (!y) return h('p', { class: 'note' }, 'Yürüyüş yolu hesaplanıyor…');
+      const sec = y.secenekler;
+      const kisa = sec[0], az = sec.reduce((m, x) => (x.donus != null && (m.donus == null || x.donus < m.donus) ? x : m), sec[0]);
+      const etiket = (x, k) => `${k === 0 ? 'En kısa' : az === x ? 'Daha az dönüşlü' : 'Alternatif ' + k} · ${yuruOzet(x)}${x.donus != null ? ' · ' + x.donus + ' dönüş' : ''}`;
+      const c = y.secenekler[secNo];
+      return h('div', { class: 'yuru' }, [
+        y.kaynak === 'tahmin' ? h('p', { class: 'note' }, `Sokak bilgisi alınamadı. Kuş uçuşu mesafeden tahmin: ${yuruOzet(c)}.`) : null,
+        sec.length > 1 ? h('div', { class: 'rota-dugmeler', role: 'radiogroup', 'aria-label': 'Yürüyüş seçenekleri' }, sec.map((x, k) =>
+          h('button', { class: 'mini', role: 'radio', 'aria-checked': String(k === secNo), 'aria-pressed': String(k === secNo), onClick: () => secYaz(k) }, etiket(x, k)))) : null,
+        c && c.adimlar.length && sesVar ? h('button', { class: 'mini', 'aria-pressed': String(rota.okuyor), onClick: () => oku(yuruMetni(c)) }, rota.okuyor ? 'Durdur' : 'Sesli yürüyüş tarifi') : null,
+        h('p', { class: 'note' }, y.kaynak === 'servis' ? 'Dönüş dönüş tarifi sesli olarak okunur. Sokakların kalabalığı ölçülmediği için seçenekler yalnızca mesafe ve dönüş sayısına göre karşılaştırılır.' : 'Gerçek yol yerine tahmin gösteriliyor.'),
+      ]);
+    }
+
+    // -------------------- Adım adım yol tarifi --------------------
+    function adimlariKur(x) {
+      if (x?.tip === 'yuruyus') {
+        const vn = rota.varisNokta, ys = yuruSonSecili() || x.yuru.secenekler[0];
+        return [{ tip: 'yuruSon', durakId: null, baslik: `${vn?.ad || 'Varış noktası'} noktasına yürü`, ayrinti: yuruOzet(ys) + (x.yuru.kaynak === 'tahmin' ? ' (tahmini)' : '') },
+          { tip: 'var', durakId: null, baslik: 'Vardın', ayrinti: `${vn?.ad || 'Varış noktası'} noktasındasın` }];
+      }
+      const parcalar = rotaParcalari(x); if (!parcalar.length) return [];
+      const a = [], vn = rota.varisNokta;
+      parcalar.forEach((p, pk) => {
+        const ids = parcaDuraklari(p); if (ids.length < 2) return;
+        const dolu = Object.fromEntries((p.doluluk_profili || []).map((q) => [q.durak_id, q.oran]));
+        const dl = (id) => (dolu[id] != null ? `doluluk %${Math.round(dolu[id])} · ${seviye(dolu[id])}` : 'doluluk verisi yok');
+        const bin = ids[0], son = ids.at(-1), sf = p.sonraki_sefer, bd = s.duraklar.find((d) => d.durak_id === bin);
+        if (pk === 0 && rota.bas && rota.bas.kaynak !== 'durak' && bd)
+          a.push({ tip: 'yuru', durakId: bin, baslik: `${durakAd(bin)} durağına yürü`, ayrinti: yuruSecili() ? yuruOzet(yuruSecili()) + (rota.yuruyus.kaynak === 'tahmin' ? ' (tahmini)' : '') : `${mesafeYaz(haversine(rota.bas.enlem, rota.bas.boylam, bd.enlem, bd.boylam))} (kuş uçuşu)` });
+        const sonrakiler = (p.seferler || []).slice(1).map((q) => `${saatYaz(q.kalkis)}${q.oran != null ? ' (%' + Math.round(q.oran) + ')' : ''}`);
+        const saat = p.tahmini_kalkis ? `Yaklaşık ${saatYaz(p.tahmini_kalkis)}${pk ? ' (aktarma sonrası)' : ''} · geçmiş ortalamaya göre ${dl(bin)}`
+          : sf ? `${saatYaz(sf.kalkis)} seferi · ${sf.bekleme_dk === 0 ? 'şimdi' : sf.bekleme_dk + ' dk sonra'} · ${dl(bin)}${sonrakiler.length ? ' · sonrakiler: ' + sonrakiler.join(', ') : ''}` : 'Önümüzdeki 90 dakikada sefer görünmüyor';
+        a.push({ tip: 'bekle', durakId: bin, hat: p.hat_kodu, seferler: p.seferler, baslik: `${pk ? 'Aktarma: ' : ''}${durakAd(bin)} durağında ${p.hat_kodu} hattını bekle`, ayrinti: saat });
+        a.push({ tip: 'bin', durakId: bin, hat: p.hat_kodu, baslik: `${p.hat_kodu} hattına bin, ${p.durak_sayisi} durak git`, ayrinti: `${hedef(p.hat_kodu, p.yon) || 'son durak'} yönü · yaklaşık ${p.sure_dk} dk · en kalabalık yer %${Math.round(p.en_yuksek_doluluk ?? 0)} (${p.seviye})` });
+        const sonParca = pk === parcalar.length - 1;
+        a.push({ tip: 'in', durakId: son, baslik: `${durakAd(son)} durağında in${sonParca ? '' : ' (aktarma)'}`, ayrinti: dl(son) });
+        if (sonParca) {
+          const sd = s.duraklar.find((d) => d.durak_id === son);
+          if (vn && sd) {
+            const ys = yuruSonSecili();
+            a.push({ tip: 'yuruSon', durakId: son, baslik: `${vn.ad} noktasına yürü`, ayrinti: ys ? yuruOzet(ys) + (rota.yuruSon.kaynak === 'tahmin' ? ' (tahmini)' : '') : `${mesafeYaz(haversine(sd.enlem, sd.boylam, vn.enlem, vn.boylam))} (kuş uçuşu)` });
+            a.push({ tip: 'var', durakId: son, baslik: 'Vardın', ayrinti: `${vn.ad} noktasındasın` });
+          } else a.push({ tip: 'var', durakId: son, baslik: 'Vardın', ayrinti: `${durakAd(son)} durağındasın` });
+        }
+      });
+      return a;
+    }
+    const adimlar = computed(() => adimlariKur(secili.value));
+    function adimSec(k, oto = false) {
+      const n = adimlar.value.length; if (!n) return;
+      if (!oto) rota.elleSon = Date.now();   // elle gezerken otomatik ilerleme 20 sn bekler
+      rota.adim = Math.min(Math.max(k, 0), n - 1);
+      const a = adimlar.value[rota.adim], d = s.duraklar.find((y) => y.durak_id === a?.durakId);
+      if (d && harita) harita.panTo([d.enlem, d.boylam], { animate: !azHareket });
+      if (oto && a?.tip === 'in') uyar(`${durakAd(a.durakId)} durağındasınız, şimdi inin.`);
+      if (rota.uyari && !rota.uyari.startsWith('Rotadan')) rota.uyari = '';
+    }
+    const adimGit = (d) => adimSec(rota.adim + d);
+    // Uyarı: ekranda gösterir, titreşir ve (ses açıksa) okur
+    function uyar(metin) {
+      rota.uyari = metin;
+      try { navigator.vibrate?.([300, 120, 300]); } catch { /* destek yok */ }
+      if (sesVar && !rota.okuyor) oku(metin);
+    }
+    let takipKimlik = null, uyanik = null, uzakSayac = 0; const uyarilan = new Set();
+    async function uyanikTut(ac) {   // takip sırasında ekran kapanmasın (destekleyen tarayıcılarda)
+      try { if (ac) uyanik = await navigator.wakeLock?.request('screen'); else { await uyanik?.release(); uyanik = null; } } catch { /* izin yok */ }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rota.takip) uyanikTut(true); });
+    function takipDurdur(elle = false) {
+      if (takipKimlik != null) { navigator.geolocation?.clearWatch(takipKimlik); takipKimlik = null; }
+      rota.takip = false; rota.canli = null; uzakSayac = 0; uyarilan.clear(); uyanikTut(false); komutKapat();
+      if (elle) rota.takipKapali = true;
+    }
+    // Konum anlık izlenir; yaklaşılan durağa/noktaya göre ileri adıma otomatik geçilir (geriye gitmez)
+    function konumGeldi(p) {
+      const la = p.coords.latitude, ln = p.coords.longitude; rota.canli = { enlem: la, boylam: ln };
+      const ad = adimlar.value, vn = rota.varisNokta; if (!ad.length) return;
+      const ids = rotaDuraklari(secili.value), nok = (id) => s.duraklar.find((y) => y.durak_id === id);
+      // B3: rotadan sapma (yürüyüş yolları ve duraklar arası hat çizgisi)
+      const cizgiler = [yuruSecili()?.geo, ids.map(nok).filter(Boolean).map((d) => [d.enlem, d.boylam]), yuruSonSecili()?.geo].filter((c) => c?.length);
+      const sapma = cizgiler.length ? Math.min(...cizgiler.map((c) => RM.sapmaKm(la, ln, c))) : 0;
+      if (sapma > 0.5) { if (++uzakSayac >= 3 && !rota.uyari.startsWith('Rotadan')) rota.uyari = `Rotadan yaklaşık ${Math.round(sapma * 1000)} m uzaklaştınız.`; }
+      else { uzakSayac = 0; if (rota.uyari.startsWith('Rotadan')) rota.uyari = ''; }
+      // B2: araçtayken inilecek duraktan önceki durağa yaklaşınca hazırlık uyarısı
+      const mevcut = ad[rota.adim], sonraki = ad[rota.adim + 1];
+      if (mevcut?.tip === 'bin' && sonraki?.tip === 'in') {
+        const k = ids.lastIndexOf(sonraki.durakId), onceki = nok(ids[k - 1]);
+        if (onceki && !uyarilan.has(sonraki.durakId) && haversine(la, ln, onceki.enlem, onceki.boylam) < 0.3) { uyarilan.add(sonraki.durakId); uyar(`Bir sonraki durak sizin durağınız: ${durakAd(sonraki.durakId)}. İnmeye hazırlanın.`); }
+      }
+      if (Date.now() - rota.elleSon < 20000) return;
+      let hedef = -1;
+      if (vn && haversine(la, ln, vn.enlem, vn.boylam) < 0.05) hedef = ad.length - 1;
+      else {
+        let en = null, ek = 0.2;
+        for (const st of ids) {
+          const d = nok(st); if (!d) continue;
+          const km = haversine(la, ln, d.enlem, d.boylam);
+          if (km < ek) { ek = km; en = st; }
+        }
+        if (en != null) hedef = ad.findIndex((a, i) => a.durakId === en && i > rota.adim);
+      }
+      if (hedef > rota.adim) adimSec(hedef, true);
+    }
+    function takipBaslat() {
+      if (rota.takip) return;
+      rota.takipHata = '';
+      if (!navigator.geolocation) { rota.takipHata = 'Bu tarayıcı konum almayı desteklemiyor, adımları elle ilerletin.'; return; }
+      rota.takip = true; uyanikTut(true);
+      takipKimlik = navigator.geolocation.watchPosition(konumGeldi,
+        (e) => { rota.takipHata = e.code === 1 ? 'Konum izni verilmedi, adımları elle ilerletin.' : 'Konum alınamadı, adımları elle ilerletin.'; takipDurdur(true); },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    }
+    function takipDegistir() { if (rota.takip) takipDurdur(true); else { rota.takipKapali = false; takipBaslat(); } }
+    // C1: sesle komut (sonraki, önceki, tekrar, sus)
+    let komutTanima = null;
+    function komutKapat() { rota.komut = false; try { komutTanima?.abort(); } catch { /* kapalı */ } komutTanima = null; }
+    function okuAdim() {
+      const ge = adimlar.value[rota.adim]; if (!ge) return;
+      const y = ge.tip === 'yuru' ? yuruSecili() : ge.tip === 'yuruSon' ? yuruSonSecili() : null;
+      oku(adimMetni(ge, rota.adim, adimlar.value.length) + (y ? ' ' + yuruMetni(y) : ''));
+    }
+    function komutDegistir() {
+      if (!SesTanima) return;
+      if (rota.komut) { komutKapat(); return; }
+      const t = new SesTanima(); t.lang = 'tr-TR'; t.continuous = true; t.interimResults = false;
+      komutTanima = t; rota.komut = true; rota.takipHata = '';
+      t.onresult = (e) => {
+        const m = katla(e.results[e.results.length - 1][0].transcript);
+        if (/sonraki|ileri|devam/.test(m)) adimGit(1);
+        else if (/onceki|geri/.test(m)) adimGit(-1);
+        else if (/tekrar|oku|soyle/.test(m)) okuAdim();
+        else if (/\b(sus|sessiz|durdur)\b/.test(m)) { try { speechSynthesis.cancel(); } catch { /* yok */ } rota.okuyor = false; }
+      };
+      t.onerror = (e) => { if (['not-allowed', 'service-not-allowed'].includes(e.error)) { rota.takipHata = 'Mikrofon izni verilmedi.'; komutKapat(); } };
+      t.onend = () => { if (rota.komut && komutTanima === t) { try { t.start(); } catch { komutKapat(); } } };
+      try { t.start(); } catch { komutKapat(); }
+    }
+
+    // Yürüyüşün sokak sokak tarifi yalnızca sesli okunur: "120 metre sonra sağa dön"
+    const yuruMetni = (c) => {
+      const ad = c.adimlar; if (!ad.length) return `Yaklaşık ${c.mesafe_m} metre yürüyün.`;
+      return ad.map((a, k) => (k === 0 ? `${a.ad ? a.ad + ' üzerinde ' : ''}${a.mesafe_m} metre yürüyün.` : `${a.eylem.toLocaleLowerCase('tr')}${a.ad ? ', ' + a.ad : ''}, ${a.mesafe_m} metre yürüyün.`)).join(' ') + ' Varış noktasına ulaştınız.';
+    };
+    const adimMetni = (a, i, n) => `${i + 1}. adım, toplam ${n}. ${a.baslik}. ${a.ayrinti}.`;
+    function haritaGit(lat, lng, zoom = 15) { if (harita) harita.setView([lat, lng], zoom, { animate: !azHareket }); }
+    // Başlangıç, varış ve rotanın tamamı görünecek şekilde haritayı yaklaştırır
+    function rotaSigdir(x) {
+      if (!harita) return;
+      const nk = [];
+      if (rota.bas) nk.push([rota.bas.enlem, rota.bas.boylam]);
+      if (rota.varisNokta) nk.push([rota.varisNokta.enlem, rota.varisNokta.boylam]);
+      else { const v = s.duraklar.find((d) => d.durak_id === rota.varisId); if (v) nk.push([v.enlem, v.boylam]); }
+      if (x && x.tip !== 'yuruyus') for (const id of rotaDuraklari(x)) { const d = s.duraklar.find((y) => y.durak_id === id); if (d) nk.push([d.enlem, d.boylam]); }
+      if (x?.tip === 'yuruyus') for (const q of (x.yuru.secenekler[0]?.geo || []).filter((_, i) => i % 10 === 0)) nk.push(q);
+      if (nk.length > 1) harita.fitBounds(L.latLngBounds(nk).pad(0.2), { animate: !azHareket, maxZoom: 16 });
+      else if (nk.length) harita.setView(nk[0], 15, { animate: !azHareket });
+    }
+    function rotaSec(n) {
+      rota.seciliNo = rota.seciliNo === n ? -1 : n; rota.adim = 0; takipDurdur(); rota.uyari = ''; rota.yuruSon = null; if (rota.seciliNo >= 0) { nextTick(yuruSonYukle); if (!rota.takipKapali) takipBaslat(); }
+      nextTick(() => { if (secili.value) rotaSigdir(secili.value); });
+    }
+
+    // -------------------- Sesli yardım (tarayıcının hazır özellikleri) --------------------
+    const sesVar = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+    const SesTanima = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const SEVIYE_SES = { 'Boş': 'boş', 'Rahat': 'rahat', 'Kalabalık': 'kalabalık', 'Çok Kalabalık': 'çok kalabalık' };
+    function oku(metin) {
+      if (!sesVar) return;
+      if (rota.okuyor) { speechSynthesis.cancel(); rota.okuyor = false; return; }
+      const u = new SpeechSynthesisUtterance(metin); u.lang = 'tr-TR';
+      const v = speechSynthesis.getVoices().find((x) => x.lang?.toLowerCase().startsWith('tr')); if (v) u.voice = v;
+      u.onend = u.onerror = () => { rota.okuyor = false; };
+      rota.okuyor = true; speechSynthesis.speak(u);
+    }
+    function rotaMetni(x) {
+      if (x.tip === 'aktarmali') return `${x.hat1_kodu} hattına binin, ${x.aktarma_durak_adi} durağında ${x.hat2_kodu} hattına aktarma yapın. Toplam yaklaşık ${x.toplam_sure_dk} dakika.`;
+      const bekle = x.sonraki_sefer ? (x.sonraki_sefer.bekleme_dk === 0 ? 'Sefer şimdi kalkıyor.' : `Sonraki sefer ${x.sonraki_sefer.bekleme_dk} dakika sonra.`) : 'Önümüzdeki 90 dakikada sefer görünmüyor.';
+      const yog = x.en_yuksek_doluluk != null ? ` Yolculuk boyunca tahmini en yüksek doluluk ${SEVIYE_SES[x.seviye] || x.seviye}.` : '';
+      return `${durakAd(x.binis_durak_id)} durağından ${x.hat_kodu} hattına binin, ${durakAd(x.inis_durak_id)} durağında inin. ${x.durak_sayisi} durak, yaklaşık ${x.sure_dk} dakika. ${bekle}${yog}`;
+    }
+    const yakinMetni = () => {
+      const y = rota.yakin.slice(0, 3);
+      return y.length ? 'En yakın duraklar: ' + y.map((d) => `${d.durak_adi}, ${mesafeSes(d.mesafe_km)}`).join('. ') + '.' : 'Yakında durak bulunamadı.';
+    };
+    let dinleyici = null, dinleZaman = null;
+    function dinleBitir() { clearTimeout(dinleZaman); try { dinleyici?.abort(); } catch { /* zaten kapalı */ } dinleyici = null; rota.dinliyor = false; }
+    function dinle() {
+      if (!SesTanima) return;
+      if (rota.dinliyor) { dinleBitir(); return; }   // ikinci basış dinlemeyi kapatır
+      rota.sesHata = '';
+      const t = new SesTanima(); t.lang = 'tr-TR'; t.interimResults = false; t.maxAlternatives = 1;
+      dinleyici = t; rota.dinliyor = true;
+      dinleZaman = setTimeout(dinleBitir, 8000);     // konuşma gelmezse 8 sn sonra kendiliğinden kapanır
+      t.onresult = (e) => {
+        const metin = e.results[0][0].transcript.replace(/[.,!?]/g, '').replace(/\s+(durağı|durağına|durak|iskelesi)$/i, '').trim();
+        rota.varisQ = metin; rota.varisAcik = true;
+        let es = varisEslesen.value;
+        if (!es.length) { const kelime = metin.split(/\s+/).filter((k) => k.length >= 4).sort((a, b) => b.length - a.length)[0]; if (kelime) { rota.varisQ = kelime; es = varisEslesen.value; } }
+        if (es.length === 1) varisSec(es[0].durak_id);
+        else if (!es.length) rota.sesHata = `"${metin}" ile eşleşen durak bulunamadı.`;
+      };
+      t.onerror = (e) => { rota.sesHata = ['not-allowed', 'service-not-allowed'].includes(e.error) ? 'Mikrofon izni verilmedi.' : e.error === 'no-speech' ? 'Anlayamadım, tekrar deneyin.' : 'Ses tanıma çalışmadı.'; };
+      t.onend = () => { clearTimeout(dinleZaman); if (dinleyici === t) dinleyici = null; rota.dinliyor = false; };
+      try { t.start(); } catch { dinleBitir(); }
+    }
+
+    // -------------------- Erişilebilirlik: yüksek kontrast, basit mod --------------------
+    const gorunum = reactive({ kontrast: localStorage.getItem('icomfort-kontrast') === '1', basit: localStorage.getItem('icomfort-basit') === '1', cevrimici: navigator.onLine });
+    function gorunumUygula() {
+      document.documentElement.classList.toggle('kontrast', gorunum.kontrast); document.documentElement.classList.toggle('basit', gorunum.basit);
+      try { localStorage.setItem('icomfort-kontrast', gorunum.kontrast ? '1' : '0'); localStorage.setItem('icomfort-basit', gorunum.basit ? '1' : '0'); } catch { /* kota */ }
+    }
+    function gorunumDegistir(k) {
+      gorunum[k] = !gorunum[k];
+      if (k === 'basit' && gorunum.basit && s.yaziBoyu < 1) { s.yaziBoyu = 1; yaziUygula(); }
+      if (k === 'basit' && gorunum.basit && s.sekme !== 'yolculuk') sekmeSec('yolculuk');
+      gorunumUygula();
+    }
+    gorunumUygula();
+    addEventListener('online', () => { gorunum.cevrimici = true; }); addEventListener('offline', () => { gorunum.cevrimici = false; });
+
+    // -------------------- Erişilebilirlik: yazı boyutu --------------------
+    const YAZI = [1, 1.15, 1.3, 1.5];
+    function yaziUygula() { document.documentElement.style.setProperty('--yb', YAZI[s.yaziBoyu]); try { localStorage.setItem('icomfort-yazi', s.yaziBoyu); } catch {} }
+    function yaziDegistir(d) { s.yaziBoyu = Math.min(Math.max(s.yaziBoyu + d, 0), 3); yaziUygula(); }
+    yaziUygula();
+
     async function favoriDegistir() {
       if (!s.kullanici) { s.giris.acik = true; return; }
       try {
@@ -366,17 +985,29 @@ const Uygulama = {
     function sekmeSec(t) {
       s.sekme = t; try { history.replaceState(null, '', '#' + t); } catch {}
       if (t === 'analiz' && !s.analiz.hava.length) analizYukle();
-      if (t === 'yonetim') yonetimYukle();
+      if (t === 'yonetim') { yonetimYukle(); if (!s.analiz.perf.length) analizYukle(); }
+      if (t === 'analiz') isiYukle();
       if (t === 'yolculuk') nextTick(() => harita?.invalidateSize());
     }
 
     // -------------------- Harita (Leaflet) --------------------
-    const haritaEl = ref(null); let harita = null; const isaretler = {}; const cizgiler = {};
+    const haritaEl = ref(null); let harita = null; const isaretler = {}; const cizgiler = {}; let rotaKatmani = null;
+    const azHareket = matchMedia('(prefers-reduced-motion: reduce)').matches;
     function haritaKur() {
       if (!window.L || !haritaEl.value || harita) return;
       const koyu = document.documentElement.dataset.theme === 'dark' ||
         (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-      harita = L.map(haritaEl.value, { zoomControl: true, attributionControl: true }).setView([41.02, 28.99], 12);
+      harita = L.map(haritaEl.value, { zoomControl: true, attributionControl: true, zoomAnimation: !azHareket, fadeAnimation: !azHareket, markerZoomAnimation: !azHareket }).setView([41.02, 28.99], 12);
+      harita.on('click', (e) => {
+        if (e.originalEvent?._durak) return;
+        if (rota.secimModu === 'varis') {
+          // Boş bir noktaya dokunuldu: hat dışı olabilir; en uygun inilecek durağı rota seçer
+          varisNoktaSec(e.latlng.lat, e.latlng.lng, 'Seçilen nokta');
+          return;
+        }
+        if (rota.secimModu !== 'bas') return;
+        rota.secimModu = null; baslangicAyarla(e.latlng.lat, e.latlng.lng, 'Seçilen nokta', 'harita');
+      });
       // CARTO karoları artık API anahtarı istiyor; OpenStreetMap karoları kullanılıyor,
       // koyu temada CSS filtresiyle karartılıyor (.koyu-karo)
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -390,13 +1021,14 @@ const Uygulama = {
       }
       for (const d of s.duraklar) {
         const m = L.circleMarker([d.enlem, d.boylam], { radius: 7, color: '#121417', weight: 3, fillColor: '#fff', fillOpacity: 1 })
-          .addTo(harita).on('click', () => durakSec(d.durak_id));
+          .addTo(harita).on('click', (ev) => { if (ev.originalEvent) ev.originalEvent._durak = true; durakTiklandi(d.durak_id); });
         m.bindTooltip(d.durak_adi, { className: 'stoplabel', direction: 'right', offset: [8, 0] });
         isaretler[d.durak_id] = m;
       }
       if (s.duraklar.length) harita.fitBounds(L.latLngBounds(s.duraklar.map((d) => [d.enlem, d.boylam])).pad(0.08));
+      rotaKatmani = L.layerGroup().addTo(harita);
       aracKatmani = L.layerGroup().addTo(harita);
-      haritaGuncelle(); araclariCiz();
+      haritaGuncelle(); araclariCiz(); rotaHaritasi();
     }
 
     // -------------------- Canlı araçlar (/live/vehicles) --------------------
@@ -426,7 +1058,8 @@ const Uygulama = {
       if (!harita) return;
       const secHat = s.hatlar.find((x) => x.hat_id === s.hatId);
       araclariCiz();
-      for (const [id, c] of Object.entries(cizgiler)) c.setStyle({ opacity: !secHat || +id === secHat.hat_id ? 0.95 : 0.22 });
+      const rotaHat = secili.value ? s.hatlar.find((x) => x.hat_kodu === secili.value.hat_kodu) : null;
+      for (const [id, c] of Object.entries(cizgiler)) c.setStyle({ opacity: rotaHat ? (+id === rotaHat.hat_id ? 0.95 : 0.15) : (!secHat || +id === secHat.hat_id ? 0.95 : 0.22) });
       for (const [id, m] of Object.entries(isaretler)) {
         const sec = +id === s.durakId;
         m.setStyle({ radius: sec ? 12 : 7, fillColor: sec ? '#ffd200' : '#fff', weight: sec ? 4 : 3 });
@@ -436,6 +1069,55 @@ const Uygulama = {
       }
     }
     watch(() => [s.durakId, s.hatId], haritaGuncelle);
+
+    // Rota katmanı: başlangıç noktası, biniş ve varış halkaları, seçili rotanın vurgulu parçası
+    function rotaHaritasi() {
+      if (!harita || !rotaKatmani) return;
+      rotaKatmani.clearLayers();
+      const d = (id) => s.duraklar.find((x) => x.durak_id === id);
+      const ip = { interactive: false };
+      const yy = secili.value?.tip === 'yuruyus';
+      const basUzak = !!rota.bas && rota.bas.kaynak !== 'durak' && (rota.yakin[0]?.mesafe_km ?? 0) > 5;   // toplu taşıma ağının dışında
+      const bd = yy || basUzak ? null : d(rota.basDurakId);
+      const vd = rota.varisNokta ? (secili.value?.inis_durak_id ? d(secili.value.inis_durak_id) : null) : d(rota.varisId);
+      if (rota.bas && rota.bas.kaynak !== 'durak') {
+        if (rota.bas.dogruluk > 30) L.circle([rota.bas.enlem, rota.bas.boylam], { ...ip, radius: rota.bas.dogruluk, color: '#1c64c8', weight: 1, fillColor: '#1c64c8', fillOpacity: 0.12 }).addTo(rotaKatmani);
+        L.circleMarker([rota.bas.enlem, rota.bas.boylam], { ...ip, radius: 9, color: '#fff', weight: 3, fillColor: '#1c64c8', fillOpacity: 1 })
+          .bindTooltip(rota.bas.ad, { className: 'stoplabel', direction: 'top', offset: [0, -8] }).addTo(rotaKatmani);
+        const yg = yy || basUzak ? null : yuruSecili()?.geo;
+        if (yg?.length > 1) L.polyline(yg, { ...ip, color: '#1c64c8', weight: 5, dashArray: '2 9', lineCap: 'round' }).addTo(rotaKatmani);
+        else if (bd && !yy) L.polyline([[rota.bas.enlem, rota.bas.boylam], [bd.enlem, bd.boylam]], { ...ip, color: '#1c64c8', weight: 3, dashArray: '4 7' }).addTo(rotaKatmani);
+      }
+      for (const pc of rotaParcalari(secili.value)) {
+        const y = parcaDuraklari(pc).map(d).filter(Boolean);
+        if (y.length > 1) {
+          const pts = y.map((k) => [k.enlem, k.boylam]);
+          L.polyline(pts, { ...ip, color: '#fff', weight: 15, opacity: 1 }).addTo(rotaKatmani);
+          L.polyline(pts, { ...ip, color: hatRenk(pc.hat_kodu), weight: 9, opacity: 1, lineJoin: 'round' }).addTo(rotaKatmani);
+        }
+      }
+      if (secili.value?.tip === 'aktarmali') { const ad = d(secili.value.aktarma_durak_id); if (ad) L.circleMarker([ad.enlem, ad.boylam], { ...ip, radius: 11, color: '#121417', weight: 3, fillColor: '#fff', fillOpacity: 1 })
+        .bindTooltip('Aktarma: ' + ad.durak_adi, { className: 'stoplabel', direction: 'top', offset: [0, -10], permanent: true }).addTo(rotaKatmani); }
+      if (rota.canli) L.circleMarker([rota.canli.enlem, rota.canli.boylam], { ...ip, radius: 8, color: '#fff', weight: 3, fillColor: '#1c64c8', fillOpacity: 1 })
+        .bindTooltip('Siz', { className: 'stoplabel', direction: 'bottom', offset: [0, 8] }).addTo(rotaKatmani);
+      const sa = adimlar.value[rota.adim], sd = sa && d(sa.durakId);
+      if (sd && secili.value) L.circleMarker([sd.enlem, sd.boylam], { ...ip, radius: 9, color: '#121417', weight: 3, fillColor: '#ffd200', fillOpacity: 1 })
+        .bindTooltip('Şu an: ' + sa.baslik, { className: 'stoplabel', direction: 'top', offset: [0, -10], permanent: true }).addTo(rotaKatmani);
+      if (bd) L.circleMarker([bd.enlem, bd.boylam], { ...ip, radius: 15, color: '#1c64c8', weight: 4, fill: false })
+        .bindTooltip('Biniş: ' + bd.durak_adi, { className: 'stoplabel', direction: 'left', offset: [-10, 0], permanent: true }).addTo(rotaKatmani);
+      const vn = rota.varisNokta;
+      if (vn) {
+        const g = yuruSonSecili()?.geo;
+        if (g?.length > 1) L.polyline(g, { ...ip, color: '#d62839', weight: 5, dashArray: '2 9', lineCap: 'round' }).addTo(rotaKatmani);
+        else if (vd && secili.value && !yy) L.polyline([[vd.enlem, vd.boylam], [vn.enlem, vn.boylam]], { ...ip, color: '#d62839', weight: 3, dashArray: '4 7' }).addTo(rotaKatmani);
+        L.circleMarker([vn.enlem, vn.boylam], { ...ip, radius: 9, color: '#fff', weight: 3, fillColor: '#d62839', fillOpacity: 1 })
+          .bindTooltip('Varış: ' + vn.ad, { className: 'stoplabel', direction: 'right', offset: [10, 0], permanent: true }).addTo(rotaKatmani);
+      }
+      if (vd) L.circleMarker([vd.enlem, vd.boylam], { ...ip, radius: 15, color: '#d62839', weight: 4, fill: false })
+        .bindTooltip((vn ? 'İniş: ' : 'Varış: ') + vd.durak_adi, { className: 'stoplabel', direction: 'right', offset: [10, 0], permanent: true }).addTo(rotaKatmani);
+      haritaGuncelle();
+    }
+    watch(() => [rota.bas, rota.basDurakId, rota.varisId, rota.seciliNo, rota.sonuc, rota.adim, rota.yuruyus, rota.yuruSec, rota.varisNokta, rota.yuruSon, rota.yuruSonSec, rota.canli], rotaHaritasi);
 
     async function duraklariGetir() {
       try { return (await api('GET', '/stops')).map(durakNormal); }
@@ -469,6 +1151,8 @@ const Uygulama = {
       if (baslangic) durakSec(baslangic.durak_id, baslangic.hatlar.includes('34') ? hat34?.hat_id ?? null : null);
       if (s.sekme !== 'yolculuk') sekmeSec(s.sekme);
       await nextTick(); haritaKur(); araclariYukle();
+      const paylasilan = (URL_P.get('r') || '').split(',').map(Number);
+      if (paylasilan.length === 2 && paylasilan.every((n) => s.duraklar.some((d) => d.durak_id === n))) { durakBaslangic(paylasilan[0]); varisSec(paylasilan[1]); await nextTick(); rotaBul(); }
       setInterval(() => { if (s.sekme === 'yolculuk') seferleriYukle(); }, 60e3);
       setInterval(() => { if (s.sekme === 'yolculuk') araclariYukle(); }, 20e3);
       addEventListener('hashchange', () => { const t = location.hash.slice(1); if (['yolculuk', 'analiz', 'yonetim'].includes(t) && t !== s.sekme) sekmeSec(t); });
@@ -557,6 +1241,167 @@ const Uygulama = {
       ]);
     }
 
+    function adimPaneli() {
+      const ad = adimlar.value, i = rota.adim, ge = ad[i]; if (!ge) return null;
+      return h('div', { class: 'adimlar' }, [
+        h('div', { class: 'simdi', role: 'status', 'aria-live': 'polite' }, [
+          h('small', `Şu anki adım · ${i + 1} / ${ad.length}`), h('strong', ge.baslik), h('span', ge.ayrinti)]),
+        (() => { const u = ge.tip === 'bekle' ? RM.seferUyarisi(ge.seferler) : null;
+          return u ? h('div', { class: 'uyari', role: 'status' }, `İlk sefer %${Math.round(u.ilk.oran)} dolu görünüyor. ${u.bekle_dk} dk sonraki sefer (${saatYaz(u.alt.kalkis)}) %${Math.round(u.alt.oran)}: onu beklemeyi düşünün.`) : null; })(),
+        rota.uyari ? h('div', { class: 'uyari', role: 'alert' }, [rota.uyari, rota.uyari.startsWith('Rotadan') && rota.canli ? h('button', { class: 'mini', onClick: async () => { const c = rota.canli; rota.uyari = ''; await baslangicAyarla(c.enlem, c.boylam, 'Konumunuz', 'konum'); rotaBul(); } }, 'Konumumdan yeniden bul') : null]) : null,
+        ge.tip === 'yuru' ? yuruPaneli() : null,
+        ge.tip === 'yuruSon' ? yuruPaneli(rota.yuruSon, rota.yuruSonSec, (k) => { rota.yuruSonSec = k; }) : null,
+        h('div', { class: 'adim-dugme' }, [
+          h('button', { class: 'mini', disabled: i === 0, onClick: () => adimGit(-1) }, '‹ Önceki'),
+          h('button', { class: 'btn', disabled: i === ad.length - 1, onClick: () => adimGit(1) }, i === ad.length - 2 ? 'Vardım' : 'Sonraki adım ›')]),
+        h('div', { class: 'adim-ek' }, [
+          SesTanima ? h('button', { class: 'mini', 'aria-pressed': String(rota.komut), onClick: komutDegistir, 'aria-label': 'Sesle komut: sonraki, önceki, tekrar, sus' }, rota.komut ? 'Sesle komut açık (kapat)' : 'Sesle komut') : null,
+          h('button', { class: 'mini', 'aria-pressed': String(rota.takip), onClick: takipDegistir }, rota.takip ? 'Otomatik ilerleme açık (kapat)' : 'Konuma göre otomatik ilerle'),
+          sesVar ? h('button', { class: 'mini', 'aria-pressed': String(rota.okuyor), onClick: okuAdim }, rota.okuyor ? 'Durdur' : 'Adımı oku') : null]),
+        rota.takipHata ? h('p', { class: 'err', role: 'alert' }, rota.takipHata) : null,
+        h('ol', { class: 'adim-liste', 'aria-label': 'Tüm adımlar' }, ad.map((a, k) => h('li', { key: k, class: [k < i && 'bitti', k === i && 'su-an'] }, [
+          h('button', { 'aria-current': k === i ? 'step' : undefined, onClick: () => adimSec(k) }, [
+            h('span', { class: 'no', 'aria-hidden': 'true' }, k < i ? '✓' : String(k + 1)),
+            h('span', { class: 'ad' }, [h('strong', a.baslik), h('small', a.ayrinti)])])]))),
+      ]);
+    }
+
+    function rotaKarti(x, n) {
+      const aktif = rota.seciliNo === n;
+      if (x.tip === 'yuruyus') {
+        const km = x.mesafe_m >= 1000 ? (x.mesafe_m / 1000).toFixed(1).replace('.', ',') + ' km' : x.mesafe_m + ' m';
+        return h('li', { class: ['rkart', aktif && 'sec'], key: n }, [
+          h('button', { class: 'rkart-ana', 'aria-expanded': String(aktif), 'aria-label': `${n === 0 ? 'En iyi rota. ' : ''}Yürüyerek, ${km}, yaklaşık ${x.sure_dk} dakika`, onClick: () => rotaSec(n) }, [
+            h('span', { class: 'badge', style: { background: '#4a5560' } }, 'Yürü'),
+            h('div', { class: 'rk-met' }, [h('strong', ['Yürüyerek', n === 0 ? h('span', { class: 'tag' }, 'EN İYİ') : null]), h('small', `${km} · toplu taşıma gerekmez`)]),
+            h('div', { class: 'rk-top' }, [h('b', `~${x.sure_dk}`), h('small', 'dk')])]),
+          aktif ? adimPaneli() : null]);
+      }
+      const sf = x.sonraki_sefer, sv = x.seviye, o = x.en_yuksek_doluluk;
+      const bekle = sf ? sf.bekleme_dk : null, toplam = (bekle ?? 0) + (x.tip === 'aktarmali' ? x.toplam_sure_dk : x.sure_dk) + (x.inis_yuru_dk || 0);
+      const baslik = x.tip === 'aktarmali' ? `${x.hat1_kodu} + ${x.hat2_kodu} · ${x.aktarma_durak_adi} aktarma` : `${x.hat_kodu} hattı · ${x.durak_sayisi} durak`;
+      const kalk = sf ? (bekle === 0 ? 'şimdi kalkıyor' : bekle + ' dk sonra kalkar') : x.tahmini_kalkis ? `yaklaşık ${saatYaz(x.tahmini_kalkis)} kalkış` : 'yakın sefer yok';
+      const alt = x.tip === 'aktarmali' ? `${kalk} · aktarma ~${x.aktarma_bekleme_dk} dk · yolculuk ${x.toplam_sure_dk} dk` : `${kalk} · yolculuk ${x.sure_dk} dk`;
+      const rahat = n === rota.rahatNo && rota.rahatFark;
+      const inisNot = x.inis_yuru_dk ? `${durakAd(x.inis_durak_id)} durağında in, ${mesafeYaz(x.inis_yuru_m / 1000)} yürü` : '';
+      return h('li', { class: ['rkart', aktif && 'sec'], key: n }, [
+        h('button', { class: 'rkart-ana', 'aria-expanded': String(aktif), 'aria-label': `${n === 0 ? 'En iyi rota. ' : ''}${baslik}. Toplam yaklaşık ${toplam} dakika. ${alt}. En yüksek doluluk ${o == null ? 'bilinmiyor' : Math.round(o) + ' yüzde, ' + sv}`, onClick: () => rotaSec(n) }, [
+          rozet(x.hat_kodu || x.hat1_kodu),
+          h('div', { class: 'rk-met' }, [h('strong', [baslik, n === 0 ? h('span', { class: 'tag' }, 'EN İYİ') : null, rahat ? h('span', { class: 'tag rahat' }, 'EN RAHAT') : null]), h('small', alt), inisNot ? h('small', { class: 'inis' }, inisNot) : null,
+            rahat ? h('small', { class: 'inis' }, `En iyiden ${rota.rahatFark.dk >= 0 ? rota.rahatFark.dk + ' dk uzun' : -rota.rahatFark.dk + ' dk kısa'} ama en yüksek doluluk %${rota.rahatFark.oran} daha düşük`) : null]),
+          h('div', { class: 'rk-top' }, [h('b', `~${toplam}`), h('small', 'dk')]),
+          h('div', { class: 'rk-dol' }, [
+            h('i', { 'aria-hidden': 'true' }, [h('b', { style: { width: Math.min(o ?? 0, 100) + '%', background: SEVIYE_RENK[sv] } })]),
+            h('em', o == null ? 'Doluluk verisi yok' : `En yüksek ${oranYaz(o)} · ${sv}`),
+          ]),
+        ]),
+        aktif ? adimPaneli() : null,
+      ]);
+    }
+
+    function rotaPlanla() {
+      const bas = rota.bas, vd = s.duraklar.find((d) => d.durak_id === rota.varisId);
+      const es = varisEslesen.value;
+      const klavye = (e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); rota.varisAcik = true; rota.vi = Math.min(rota.vi + 1, es.length - 1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); rota.vi = Math.max(rota.vi - 1, 0); }
+        else if (e.key === 'Enter' && !es.length) { e.preventDefault(); yerAra(); }
+        else if (e.key === 'Enter' && es.length) { e.preventDefault(); varisSec(es[Math.max(rota.vi, 0)].durak_id); }
+        else if (e.key === 'Escape') { rota.varisAcik = false; rota.secimModu = null; }
+      };
+      let sonuc;
+      if (!rota.arandi) sonuc = null;
+      else if (!rota.basDurakId && rota.varisId) sonuc = h('p', { class: 'hint', role: 'status' }, 'Önce başlangıç seçin: Konumum, Haritadan seç ya da Seçili durak.');
+      else if (rota.yukleniyor) sonuc = h('p', { class: 'hint', role: 'status' }, 'Rotalar aranıyor…');
+      else if (rota.hata) sonuc = h('p', { class: 'err', role: 'alert' }, rota.hata);
+      else if (rota.sonuc.length) sonuc = h('section', { class: 'rbloku', 'aria-label': 'Önerilen rotalar' }, [
+        h('h3', `Önerilen rotalar (${rota.sonuc.length})`), h('p', { class: 'note' }, 'Bir rotaya basınca adım adım yol tarifi açılır. En iyi rota toplam süreye, eşitlikte düşük doluluğa göre seçilir.'),
+        h('ul', { class: 'rotalar' }, rota.sonuc.map(rotaKarti))]);
+      else if (rota.basDurakId && rota.varisId) sonuc = h('div', { class: 'rbos' }, [
+        h('div', { class: 'empty', role: 'status' }, 'Bu iki durak arasında doğrudan ya da tek aktarmalı rota bulunamadı.'),
+        rota.oneriBas.length ? h('div', [h('p', { class: 'note' }, 'Şu yakın duraklardan varışa doğrudan hat var:'),
+          h('div', { class: 'rota-dugmeler' }, rota.oneriBas.map((d) => h('button', { class: 'mini', onClick: () => { basDurakSec(d.durak_id); rotaBul(); } }, `${d.durak_adi} (${mesafeYaz(d.mesafe_km)} yürü)`)))]) : null,
+        rota.oneriVaris.length ? h('div', [h('p', { class: 'note' }, 'Varışa yakın şu duraklara doğrudan hat var:'),
+          h('div', { class: 'rota-dugmeler' }, rota.oneriVaris.map((d) => h('button', { class: 'mini', onClick: () => { varisSec(d.durak_id); rotaBul(); } }, `${d.durak_adi} (varışa ${mesafeYaz(d.mesafe_km)})`)))]) : null,
+        !rota.oneriBas.length && !rota.oneriVaris.length ? h('p', { class: 'note' }, 'Başka bir başlangıç ya da varış durağı deneyin.') : null,
+      ]);
+      const oz = rota.arandi && !rota.yukleniyor && !rota.hata ? (rota.sonuc[Math.max(rota.seciliNo, 0)] || null) : null;
+      const ozet = oz && oz.tip === 'yuruyus' ? h('div', { class: 'rota-ozet', role: 'status' }, [h('strong', `${bas?.ad || 'Konumunuz'} → ${rota.varisNokta?.ad}`), h('span', `Yürüyerek · yaklaşık ${oz.sure_dk} dk`), h('button', { class: 'mini ozet-paylas', onClick: paylas }, 'Rotayı paylaş')]) : oz ? (() => {
+        const sf = oz.sonraki_sefer, tp = (sf ? sf.bekleme_dk : 0) + (oz.tip === 'aktarmali' ? oz.toplam_sure_dk : oz.sure_dk) + (oz.inis_yuru_dk || 0);
+        return h('div', { class: 'rota-ozet', role: 'status' }, [
+          h('strong', `${bas?.ad || durakAd(rota.basDurakId)} → ${rota.varisNokta ? rota.varisNokta.ad : durakAd(rota.varisId)}`),
+          h('span', `${oz.tip === 'aktarmali' ? oz.hat1_kodu + ' + ' + oz.hat2_kodu + ' (aktarmalı)' : oz.hat_kodu + ' hattı'} · yaklaşık ${tp} dk${sf ? ' · ' + (sf.bekleme_dk === 0 ? 'şimdi kalkıyor' : sf.bekleme_dk + ' dk sonra kalkar') : oz.tahmini_kalkis ? ' · yaklaşık ' + saatYaz(oz.tahmini_kalkis) + ' kalkış' : ''}`),
+          h('button', { class: 'mini ozet-paylas', onClick: paylas }, 'Rotayı paylaş')]);
+      })() : null;
+      return h('section', { class: 'rota', 'aria-labelledby': 'rota-baslik' }, [
+        ozet,
+        h('div', { class: 'rota-baslik' }, [h('h2', { id: 'rota-baslik' }, 'Nereden nereye?'),
+          rota.bas || rota.varisId ? h('button', { class: 'linkbtn', onClick: rotaTemizle }, 'Temizle') : null]),
+        h('div', { class: 'rota-satir' }, [h('span', { class: 'nokta bas', 'aria-hidden': 'true' }),
+          h('div', { class: 'rota-alan' }, [h('small', 'Nereden'), h('strong', bas ? bas.ad : 'Başlangıç seçilmedi')])]),
+        h('div', { class: 'rota-dugmeler', role: 'group', 'aria-label': 'Başlangıç seçimi' }, [
+          h('button', { class: 'mini', onClick: konumumuKullan, disabled: rota.konumYukleniyor }, rota.konumYukleniyor ? 'Konum alınıyor…' : 'Konumum'),
+          h('button', { class: 'mini', 'aria-pressed': String(rota.secimModu === 'bas'), onClick: () => modSec('bas') }, 'Haritadan seç'),
+          durak.value ? h('button', { class: 'mini', onClick: () => durakBaslangic(s.durakId) }, 'Seçili durak') : null,
+        ]),
+        h('input', { type: 'search', class: 'bas-ara', placeholder: 'Başlangıç yeri ara… (ör. Turgutlu Garı)', autocomplete: 'off', 'aria-label': 'Başlangıç yeri veya adres ara',
+          value: rota.basQ, onInput: (e) => { rota.basQ = e.target.value; basOtomatik(); }, onKeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); basYerAra(); } } }),
+        rota.basAraniyor ? h('p', { class: 'note', role: 'status' }, 'Yer aranıyor…') : null,
+        rota.basYerler.length ? h('div', { class: 'sugg yer', role: 'group', 'aria-label': 'Başlangıç yeri sonuçları' }, [h('small', { class: 'yer-baslik' }, 'Başlangıç için yerler (birini seçin)'), ...rota.basYerler.map((y) => h('button', { onClick: () => basYerSec(y) }, [h('span', y.ad), h('small', y.ayrinti)]))]) : null,
+        rota.basHata ? h('p', { class: 'err', role: 'status' }, rota.basHata) : null,
+        rota.konumHata ? h('p', { class: 'err', role: 'alert' }, rota.konumHata) : null,
+        rota.secimModu ? h('p', { class: 'hint', role: 'status' }, rota.secimModu === 'bas' ? 'Haritaya dokunarak başlangıç noktasını seçin.' : 'Haritada bir durağa ya da herhangi bir noktaya dokunun. Hat dışı noktada en yakın duraktan inip yürürsünüz.') : null,
+        rota.yakin.length && rota.yakin[0].mesafe_km > 5 ? h('p', { class: 'note', role: 'status' }, `Burada toplu taşıma durağı yok (en yakını ${mesafeYaz(rota.yakin[0].mesafe_km)} uzakta). Varışı seçip Rota bul'a basın, yürüyüş rotası verilir.`) : null,
+        rota.yakin.length && rota.yakin[0].mesafe_km <= 5 ? h('div', [
+          h('div', { class: 'rota-ust' }, [h('small', 'Yakın duraklar (başlangıç durağını seçin)'),
+            sesVar ? h('button', { class: 'linkbtn', onClick: () => oku(yakinMetni()) }, 'Sesli oku') : null]),
+          h('ul', { class: 'yakin', role: 'radiogroup', 'aria-label': 'Başlangıç durağı' }, rota.yakin.map((d) => h('li', { key: d.durak_id }, [
+            h('button', { class: 'yk', role: 'radio', 'aria-checked': String(d.durak_id === rota.basDurakId), onClick: () => basDurakSec(d.durak_id) },
+              [h('span', d.durak_adi), h('small', `${mesafeYaz(d.mesafe_km)} · ${(d.hatlar || []).join(' · ')}`)])]))),
+        ]) : null,
+        h('div', { class: 'rota-satir' }, [h('span', { class: 'nokta var', 'aria-hidden': 'true' }),
+          h('div', { class: 'rota-alan' }, [h('small', 'Nereye'), h('strong', rota.varisNokta ? rota.varisNokta.ad : vd ? vd.durak_adi : 'Varış seçilmedi')]),
+          rota.basDurakId && rota.varisId && !rota.varisNokta ? h('button', { class: 'mini', 'aria-label': 'Başlangıç ve varışı yer değiştir', onClick: yerDegistir }, '⇅') : null]),
+        h('div', { class: 'search' }, [
+          h('input', { type: 'search', placeholder: 'Varış durağı veya yer ara… (ör. Bakırköy)', autocomplete: 'off', role: 'combobox', 'aria-label': 'Varış durağı veya yer ara',
+            'aria-expanded': String(rota.varisAcik && es.length > 0), 'aria-controls': 'varis-liste', 'aria-autocomplete': 'list',
+            'aria-activedescendant': rota.vi >= 0 && es[rota.vi] ? 'varis-' + es[rota.vi].durak_id : undefined,
+            value: rota.varisQ, onInput: (e) => { rota.varisQ = e.target.value; rota.varisAcik = true; rota.vi = -1; yerOtomatik(); },
+            onFocus: () => (rota.varisAcik = true), onBlur: () => setTimeout(() => (rota.varisAcik = false), 200), onKeydown: klavye }),
+                    rota.varisAcik && es.length ? h('div', { class: 'sugg', role: 'listbox', id: 'varis-liste' }, es.map((x, i) => h('button', {
+            role: 'option', id: 'varis-' + x.durak_id, 'aria-selected': String(i === rota.vi), class: i === rota.vi ? 'aktif' : '', onClick: () => varisSec(x.durak_id),
+          }, [h('span', [x.durak_adi, ' ', h('small', x.ilce_adi)]), h('small', (x.hatlar || []).join(' · '))]))) : null,
+          rota.varisAcik && rota.varisQ.trim().length >= 3 ? h('div', { class: 'sugg yer', role: 'group', 'aria-label': 'Yerler ve adresler (Türkiye geneli)' }, [
+            h('small', { class: 'yer-baslik' }, 'Yerler ve adresler (Türkiye geneli)'),
+            h('button', { class: 'yer-ara', onMousedown: (e) => e.preventDefault(), onClick: yerAra, disabled: rota.yerAraniyor }, rota.yerAraniyor ? 'Yer aranıyor…' : rota.yerler.length ? 'Yeniden ara' : `“${rota.varisQ.trim()}” yerini/adresini ara`),
+            ...rota.yerler.map((y) => h('button', { onMousedown: (e) => e.preventDefault(), onClick: () => varisNoktaSec(y.enlem, y.boylam, y.ad) }, [h('span', y.ad), h('small', y.ayrinti)])),
+            rota.yerHata ? h('p', { class: 'yok', role: 'status' }, rota.yerHata) : null,
+            !es.length && !rota.yerler.length && !rota.yerHata ? h('p', { class: 'yok' }, 'Bu adda durak yok. Aşağıda yerler listelenir; haritadan da seçebilirsiniz.') : null]) : null,
+        ]),
+        h('div', { class: 'rota-dugmeler', role: 'group', 'aria-label': 'Kayıtlı yerler' }, [
+          ...['ev', 'is'].map((t) => rota.kayitli[t] ? h('button', { class: 'mini', onClick: () => yereGit(t) }, `${t === 'ev' ? 'Eve' : 'İşe'} git`) : null),
+          ...(varisOzet() ? ['ev', 'is'].map((t) => h('button', { class: 'mini ikinci', onClick: () => yerKaydet(t), 'aria-label': `Varışı ${t === 'ev' ? 'ev' : 'iş'} olarak kaydet` }, `${t === 'ev' ? 'Ev' : 'İş'} olarak kaydet`)) : [])]),
+        h('div', { class: 'rota-dugmeler', role: 'group', 'aria-label': 'Varış seçimi' }, [
+          h('button', { class: 'mini', 'aria-pressed': String(rota.secimModu === 'varis'), onClick: () => modSec('varis') }, 'Haritadan seç'),
+          SesTanima ? h('button', { class: 'mini', 'aria-pressed': String(rota.dinliyor), onClick: dinle, 'aria-label': 'Mikrofonla varış söyle' }, rota.dinliyor ? 'Dinleniyor… (kapatmak için bas)' : 'Mikrofonla söyle') : null,
+        ]),
+        rota.sesHata ? h('p', { class: 'err', role: 'alert' }, rota.sesHata) : null,
+        rota.varisNot ? h('p', { class: 'hint', role: 'status' }, rota.varisNot) : null,
+        h('div', { class: 'tercih', role: 'group', 'aria-label': 'Rota tercihi' }, [h('small', 'Tercih'),
+          ...[['hizli', 'Hızlı'], ['dengeli', 'Dengeli'], ['rahat', 'Rahat']].map(([k, t]) => h('button', { class: 'mini', 'aria-pressed': String(rota.tercih === k),
+            onClick: () => { rota.tercih = k; kayitYaz('icomfort-tercih', k); rotaSifirla(); } }, t))]),
+        h('div', { class: 'tercih', role: 'group', 'aria-label': 'Kalkış zamanı' }, [h('small', 'Kalkış'),
+          h('button', { class: 'mini', 'aria-pressed': String(!rota.kalkisSaat), onClick: () => { rota.kalkisSaat = ''; rotaSifirla(); } }, 'Şimdi'),
+          h('input', { type: 'time', 'aria-label': 'Kalkış saati', class: 'saat', value: rota.kalkisSaat, onChange: (e) => { rota.kalkisSaat = e.target.value; rotaSifirla(); } })]),
+        h('button', { class: 'btn rota-bul', disabled: !(rota.basDurakId && rota.varisId) || rota.yukleniyor, onClick: rotaBul },
+          rota.yukleniyor ? 'Rotalar aranıyor…' : rota.arandi ? 'Rotayı yeniden bul' : 'Rota bul'),
+        !rota.arandi && !(rota.basDurakId && rota.varisId) ? h('p', { class: 'note' }, 'Başlangıç ve varışı seçtikten sonra “Rota bul”a basın.') : null,
+        h('div', { 'aria-live': 'polite' }, [sonuc]),
+        !rota.arandi && rota.son.length ? h('div', { class: 'sonlar' }, [h('small', 'Son rotalar'),
+          ...rota.son.map((r) => h('button', { class: 'mini', onClick: () => sonaGit(r) }, `${r.bas.ad} → ${r.varis.ad}`))]) : null,
+      ]);
+    }
+
     function yolculuk() {
       const d = durak.value;
       return h('div', { class: 'trip', style: { display: s.sekme === 'yolculuk' ? '' : 'none' } }, [
@@ -564,6 +1409,7 @@ const Uygulama = {
           s.favoriler.length ? h('div', { class: 'favs' }, s.favoriler.map((f) => h('button', {
             class: 'fav', onClick: () => durakSec(f.durak_id, f.hat_id ?? null),
           }, `★ ${f.etiket ? f.etiket + ' · ' : ''}${f.durak_adi}${f.hat_kodu ? ' · ' + f.hat_kodu : ''}`))) : null,
+          rotaPlanla(),
           adim(1, 'Durak ve hat seçimi'),
           h('div', { class: 'search' }, [
             h('input', { id: 'durak-ara', type: 'search', placeholder: 'Durak ara… (ör. Kadıköy)', autocomplete: 'off', 'aria-label': 'Durak ara',
@@ -600,6 +1446,39 @@ const Uygulama = {
       ]);
     }
 
+    // F2: seçilen hattın durakları x saat ortalama doluluğu
+    const isi = reactive({ hat: '', gun: 'hafta_ici', veri: null, yukleniyor: false });
+    async function isiYukle() {
+      const hat = isi.hat || s.hatlar[0]?.hat_kodu; if (!hat) return;
+      isi.hat = hat; isi.yukleniyor = true;
+      const g = s.hatlar.find((x) => x.hat_kodu === hat)?.guzergah?.G;
+      if (!g) { isi.veri = []; isi.yukleniyor = false; return; }
+      const pr = await Promise.all(g.duraklar.map((id) => profilOnbellekten(id, hat, isi.gun)));
+      isi.veri = g.duraklar.map((id, k) => ({ ad: durakAd(id), saat: pr[k] || {} })); isi.yukleniyor = false;
+    }
+    const ISI_SAATLER = Array.from({ length: 19 }, (_, k) => k + 5);
+    function csvIndir(ad, satirlar) {
+      const kacis = (v) => { const t = String(v ?? ''); return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      const blob = new Blob(['\ufeff' + satirlar.map((r) => r.map(kacis).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = ad; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+    function isiKarti() {
+      const v = isi.veri;
+      return h('section', { class: 'card isi-kart' }, [
+        h('h3', 'Duraklara göre saatlik doluluk (ısı haritası)'),
+        h('p', { class: 'note' }, 'Seçilen hattın gidiş yönündeki duraklar, saat saat geçmiş ortalama doluluk (%).'),
+        h('div', { class: 'rota-dugmeler noprint' }, [
+          ...s.hatlar.map((x) => h('button', { class: 'mini', 'aria-pressed': String(isi.hat === x.hat_kodu), onClick: () => { isi.hat = x.hat_kodu; isiYukle(); } }, x.hat_kodu)),
+          h('button', { class: 'mini', 'aria-pressed': String(isi.gun === 'hafta_ici'), onClick: () => { isi.gun = 'hafta_ici'; isiYukle(); } }, 'Hafta içi'),
+          h('button', { class: 'mini', 'aria-pressed': String(isi.gun === 'hafta_sonu'), onClick: () => { isi.gun = 'hafta_sonu'; isiYukle(); } }, 'Hafta sonu')]),
+        isi.yukleniyor ? h('p', { class: 'note' }, 'Yükleniyor…') : !v?.length ? h('p', { class: 'note' }, 'Bu hat için profil verisi yok.') :
+          h('div', { class: 'scroll' }, h('table', { class: 'isi', 'aria-label': `${isi.hat} hattı saatlik doluluk` }, [
+            h('thead', h('tr', [h('th', 'Durak'), ...ISI_SAATLER.map((sa) => h('th', String(sa).padStart(2, '0')))])),
+            h('tbody', v.map((r) => h('tr', [h('th', { scope: 'row' }, r.ad), ...ISI_SAATLER.map((sa) => {
+              const o = r.saat[sa]; return h('td', { style: o == null ? {} : { background: SEVIYE_RENK[seviye(o)], color: '#fff' }, title: o == null ? 'veri yok' : `%${Math.round(o)} · ${seviye(o)}` }, o == null ? '–' : String(Math.round(o)));
+            })])))])),
+      ]);
+    }
     function analiz() {
       const hv = s.analiz.hava, yag = hv.find((r) => r.kategori === 'yagmurlu'), ac = hv.find((r) => r.kategori === 'acik');
       const maks = Math.max(...hv.map((r) => r.ort_doluluk), 1);
@@ -609,6 +1488,11 @@ const Uygulama = {
       return h('main', { class: 'page' }, [
         h('h1', yuzde != null ? `Yağmurlu saatlerde araçlar ortalamanın %${yuzde} üstünde dolu` : 'Doluluk analizi'),
         h('p', { class: 'lead' }, 'Geçmiş yolcu sayımları ile saatlik hava durumu eşleştirildi. Tahmin modeli bu farkı katsayı olarak kullanır. Veriler salt okunur görünümlerden (kişisel veri içermez) gelir.'),
+        h('div', { class: 'rota-dugmeler noprint' }, [
+          h('button', { class: 'mini', onClick: () => csvIndir('hat-performans.csv', [['hat', 'gun', 'ort_doluluk'], ...s.analiz.perf.map((r) => [r.hat_kodu, r.gun, r.ort_doluluk])]) }, 'CSV: hat performansı'),
+          h('button', { class: 'mini', onClick: () => csvIndir('hava-doluluk.csv', [['kategori', 'ort_doluluk', 'genel_ortalamaya_orani', 'olcum_sayisi'], ...s.analiz.hava.map((r) => [r.kategori, r.ort_doluluk, r.genel_ortalamaya_orani, r.olcum_sayisi])]) }, 'CSV: hava etkisi'),
+          h('button', { class: 'mini', disabled: !isi.veri?.length, onClick: () => csvIndir(`isi-haritasi-${isi.hat}-${isi.gun}.csv`, [['durak', ...ISI_SAATLER], ...isi.veri.map((r) => [r.ad, ...ISI_SAATLER.map((sa) => (r.saat[sa] == null ? '' : Math.round(r.saat[sa])))])]) }, 'CSV: ısı haritası'),
+          h('button', { class: 'mini', onClick: () => window.print() }, 'Yazdır / PDF')]),
         h('div', { class: 'grid2' }, [
           h('section', { class: 'card' }, [
             h('h3', 'Hava durumuna göre ortalama doluluk'),
@@ -634,6 +1518,7 @@ const Uygulama = {
             }),
           ]),
         ]),
+        isiKarti(),
       ]);
     }
 
@@ -651,8 +1536,14 @@ const Uygulama = {
         ['rol_operator', '', 'Hat, durak, araç, sefer yönetimi; sayım ve sefer planlama prosedürleri', 'Ham kullanıcı tablosu'],
         ['rol_ml_servis', '', 'Eğitim verisi okuma, tahmin ve hava verisi yazma', 'Tüm kullanıcı verisi'],
       ];
+      const oneriler = RM.ekSeferOnerileri(s.analiz.perf);
+      const ekSefer = h('section', { class: 'card' }, [h('h3', 'Ek sefer önerileri'),
+        h('p', { class: 'note' }, 'Son 7 günün ortalama dolulukları (v_hat_gunluk_performans): %70 üstü ek sefer önerilir, %85 üstü acildir.'),
+        oneriler.length ? h('ul', { class: 'oneri-liste' }, oneriler.map((r) => h('li', { key: r.hat_kodu }, [rozet(r.hat_kodu),
+          h('span', [h('strong', r.seviye === 'acil' ? 'Acil ek sefer' : 'Ek sefer önerilir'), h('small', ` · son 7 gün ortalama %${r.ortalama}`)])])))
+          : h('p', { class: 'note' }, s.analiz.perf.length ? 'Şu an ek sefer gerektiren hat yok.' : 'Veri yükleniyor…')]);
       return h('main', { class: 'page' }, [
-        h('h1', 'Kullanıcılar ve yetkiler'),
+        h('h1', 'Kullanıcılar ve yetkiler'), ekSefer,
         h('p', { class: 'lead' }, 'Kişisel veriler v_kullanici_maskeli view\'ından gelir: yönetici dışındaki her rol adı, e-postayı ve telefonu maskeli görür. Şifre hash\'i hiçbir view\'da yoktur.'),
         h('div', { class: 'grid1' }, [
           h('section', { class: 'card' }, [h('h3', 'Kayıtlı kullanıcılar'), h('p', { class: 'note' }, 'Gateway veritabanına admin olmayan uygulama rolüyle bağlandığı için yönetici girişinde bile maskeli gelir.'),
@@ -703,12 +1594,19 @@ const Uygulama = {
         ]),
         h('span', { class: ['mode', s.mod === 'canli' && 'live'], title: s.mod === 'demo' ? 'API bulunamadı; veritabanından alınmış örnek veriyle çalışıyor' : '' },
           s.mod === 'canli' ? 'Canlı veri' : s.mod === 'demo' ? 'Demo verisi' : 'Bağlanıyor…'),
+        h('div', { class: 'yazi', role: 'group', 'aria-label': 'Yazı boyutu' }, [
+          h('button', { 'aria-label': 'Yazıyı küçült', disabled: s.yaziBoyu === 0, onClick: () => yaziDegistir(-1) }, 'A−'),
+          h('button', { 'aria-label': 'Yazıyı büyüt', disabled: s.yaziBoyu === 3, onClick: () => yaziDegistir(1) }, 'A+')]),
+        h('div', { class: 'yazi ayar', role: 'group', 'aria-label': 'Görünüm' }, [
+          h('button', { 'aria-pressed': String(gorunum.kontrast), title: 'Yüksek kontrast', onClick: () => gorunumDegistir('kontrast') }, 'Kontrast'),
+          h('button', { 'aria-pressed': String(gorunum.basit), title: 'Basit mod: büyük düğmeler, az seçenek', onClick: () => gorunumDegistir('basit') }, 'Basit')]),
         h('nav', { class: 'tabs', role: 'tablist' }, [['yolculuk', 'Yolculuk'], ['analiz', 'Analiz'], ['yonetim', 'Yönetim']].map(([k, t]) =>
           h('button', { class: 'tab', role: 'tab', 'aria-selected': String(s.sekme === k), onClick: () => sekmeSec(k) }, t))),
         s.kullanici
           ? h('button', { class: 'who', onClick: cikis, title: 'Çıkış yap' }, `${s.kullanici.ad_soyad.split(' ')[0]} · ${s.kullanici.rol} ✕`)
           : h('button', { class: 'who', onClick: () => (s.giris.acik = true) }, 'Giriş yap'),
       ]),
+      !gorunum.cevrimici ? h('div', { class: 'cevrimdisi', role: 'status' }, 'İnternet bağlantısı yok. Son yüklenen veriyle çalışıyorsunuz; yeni rota, yer araması ve canlı sefer bilgisi alınamayabilir.') : null,
       yolculuk(),
       s.sekme === 'analiz' ? analiz() : null,
       s.sekme === 'yonetim' ? yonetim() : null,

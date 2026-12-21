@@ -1,5 +1,5 @@
 -- =====================================================================
---  19_veri_tazele.sql : Demo öncesi ileri tarihli sefer üretimi
+--  20_veri_tazele.sql : Demo öncesi ileri tarihli sefer üretimi
 --
 --  Neden: 08_ornek_veri.sql (ve veri/scripts/uygulamaya_aktar.py) seferleri
 --  KURULUM GÜNÜNE göre üretir (bugün + 1-2 gün). Kurulumdan birkaç gün sonra
@@ -19,8 +19,8 @@
 --    * Aynı aracın iki seferi çakışacaksa (EXCLUDE kısıtı) o sefer eklenmez.
 --
 --  Kullanım (demo öncesi, yönetici ya da postgres rolüyle):
---     psql -d icomfort -f 19_veri_tazele.sql                    -- varsayılan 2 gün ileri
---     psql -d icomfort -v ileri_gun=5 -f 19_veri_tazele.sql
+--     psql -d icomfort -f 20_veri_tazele.sql                    -- varsayılan 2 gün ileri
+--     psql -d icomfort -v ileri_gun=5 -f 20_veri_tazele.sql
 --
 --  Demo ve gerçek veri modunda (uygulamaya_aktar.py) aynı şekilde çalışır.
 --  Hava: ileri saatlerin hava satırlarını services/hava-collector (Open-Meteo) yazar;

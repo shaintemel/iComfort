@@ -5,7 +5,7 @@ Open-Meteo'dan ilçe bazında saatlik hava verisini (son 1 gün + 3 gün tahmin)
 bu satırı okuyarak hava etkisini hesaplar. Anahtar gerektirmez.
 
 ## Çalıştırma
-1. `copy .env.example .env` ve `PGPASSWORD` değerini `ml_servis` rolünün parolasıyla değiştirin.
+1. `copy .env.example .env` ve `PGPASSWORD` değerine `ml_servis` rolünün parolasını yazın (kurulumda `ICOMFORT_PAROLA_ML` ile verilen değer, bkz. `db/19_rol_parolalari.sql`; gRPC sunucusuyla aynı).
    Bu rolün `hava_durumu` üzerindeki yazma yetkisi `db/07_guvenlik.sql`'de zaten vardır.
 2. `npm install`
 3. `npm start` tek sefer çalışır; `npm run surekli` her saat yeniler (`HAVA_ARALIK_DK`).

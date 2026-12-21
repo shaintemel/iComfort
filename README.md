@@ -6,6 +6,10 @@
 
 Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 
+**Canlı demo:** https://icomfort.onrender.com
+
+> Render ücretsiz katmanında çalışır. Veritabanı 20 Aralık 2026'da kuruldu ve 30 gün sonra (19 Ocak 2027) kapanır; adres açılmıyorsa aşağıdaki [yerel kurulumu](#kurulum) kullanın. Servis 15 dakika istek almazsa uyur, ilk açılış yaklaşık bir dakika sürebilir. Haritadaki canlı otobüsler yalnızca İETT toplayıcısı çalışırken görünür.
+
 ---
 
 ## İçindekiler
@@ -13,6 +17,7 @@ Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 - [Mimari](#mimari)
 - [Klasör yapısı](#klasör-yapısı)
 - [Kurulum](#kurulum)
+- [Render'a yayın](#rendera-yayın)
 - [Veritabanı tasarımı](#veritabanı-tasarımı)
 - [Ders isterleri ve karşılıkları](#ders-isterleri-ve-karşılıkları)
 - [Yetkilendirme ve maskeleme](#yetkilendirme-ve-maskeleme)
@@ -28,16 +33,21 @@ Bu proje YZM 3219 dönem projesi ve Veritabanı dersi için geliştirilmiştir.
 | 1. Hat ve durak seçimi | Kullanıcı beklediği durağı ve bineceği hattı seçer. | `durak`, `hat`, `v_hat_guzergah`, `fn_yakin_duraklar` |
 | 2. Kalabalık analizi | Yaklaşan seferler, modele dayalı doluluk oranlarıyla listelenir. | `v_yaklasan_seferler`, `fn_tahmini_doluluk` |
 | 3. Alternatif öneri | Daha rahat yolculuk için bir sonraki boş sefer önerilir. | `fn_alternatif_seferler` |
+| 4. Rota planlama | Başlangıç (konum, harita, durak) ve varış (durak, yer adı, haritadan nokta) seçilir, **Rota bul** ile arama yapılır. Doğrudan ve tek aktarmalı rotalar süre, bekleme ve durak durak doluluk ile listelenir; hız/denge/rahat tercihi ve kalkış saati seçilebilir. Hat dışı varışta en uygun duraktan inilip yürünür; toplu taşıma ağı dışında yalnızca yürüyüş rotası verilir. Seçilen rota adım adım takip edilir (konuma göre otomatik ilerleme, sesli tarif ve komut, kalabalık/iniş/sapma uyarıları). | `hat_durak`, `fn_yakin_duraklar`, `fn_tahmini_doluluk` |
+
+Arayüzde sesli okuma, mikrofonla varış söyleme, klavyeyle kullanım ve yazı büyütme de vardır. Rota için arayüz önce `GET /api/v1/routes?from=&to=` ucunu çağırır; uç gateway'de yoksa sonucu hat güzergâhlarından kendisi hesaplar. Tarayıcı konumu yalnızca `localhost` ya da HTTPS üzerinde çalışır.
 
 ## Mimari
 
 ```
-6  Sunum Katmanı        frontend/       Vue 3 + Leaflet harita
-5  Entegrasyon          backend/        Node.js Express REST/JSON API + JWT
-4  Orkestrasyon         backend/        Sefer, hava durumu ve tahmin akışı
-3  Dışa Açılan Servis   (planlanan)     SOAP sefer servisi, gRPC tahmin servisi
-2  Servis Bileşenleri   (planlanan)     Veri temizleme ve ML modeli
-1  Veri / Operasyonel   db/             PostgreSQL
+6  Sunum Katmanı        frontend/                 Vue 3 + Leaflet harita
+5  Entegrasyon          gateway/                  API Gateway: REST/JSON + JWT, gRPC istemcisi, Swagger (/docs)
+4  Orkestrasyon         backend/                  Sefer, hava durumu ve tahmin akışı
+3  Dışa Açılan Servis   services/soap-api/        SOAP/WSDL durak servisi (port 8081)
+                        services/grpc-server/     gRPC doluluk tahmin servisi (port 50051)
+2  Servis Bileşenleri   services/iett-collector/  İETT SOAP istemcisi: canlı araç konumu toplayıcı
+                        (planlanan)               Veri temizleme ve ML modeli
+1  Veri / Operasyonel   db/                       PostgreSQL
 ```
 
 İş kuralları veritabanında (view, fonksiyon, prosedür) tutulur. API yalnızca kimlik doğrular, parametreleri kontrol eder ve isteği veritabanına iletir.
@@ -61,7 +71,7 @@ db/
   views.sql              Üye 3 view'ları
   15_roles.sql           Yetkilendirme tamamlama: varsayılan yetkiler, Üye 3 nesnelerinin yetkileri, v_yetki_matrisi
   16_roles_test.sql      15_roles.sql'in test betiği (her satır [OK] yazmalı)
-  19_veri_tazele.sql     Demo öncesi ileri tarihli sefer üretir (kurulum gününden bağımsız; kuruluma dahil değil)
+  20_veri_tazele.sql     Demo öncesi ileri tarihli sefer üretir (kurulum gününden bağımsız; kuruluma dahil değil)
 backend/
   src/server.js          REST uç noktaları
   src/db.js              Bağlantı havuzları, RLS için kullanıcı bağlamı
@@ -90,23 +100,37 @@ docs/
 
 Gereksinimler: **PostgreSQL 15+** (16 ile test edildi) ve **Node.js 18+**.
 
-```bash
-# 1) Veritabanı
-createdb icomfort
+Veritabanı rollerinin parolaları depoda tutulmaz; kurulum sırasında ortam değişkenlerinden okunur (`db/19_rol_parolalari.sql`). Verilmeyen rol parolasız kalır ve giriş yapamaz.
+
+**Windows (PowerShell):**
+
+```powershell
+# 1) Veritabanı. Parolaları kendiniz belirleyin; aynılarını aşağıdaki .env dosyalarına yazacaksınız.
+$env:ICOMFORT_PAROLA_GATEWAY = "kendi-parolaniz"   # gateway_app (gateway)
+$env:ICOMFORT_PAROLA_ML      = "baska-bir-parola"  # ml_servis (gRPC sunucusu)
+createdb -U postgres icomfort
 cd db
-psql -d icomfort -f kurulum.sql
+psql -U postgres -d icomfort -f kurulum.sql
 
-# 2) Testler (isteğe bağlı): her isteri çalıştırıp sonucunu gösterir
-psql -d icomfort -f 09_testler.sql
+# 2) Testler (isteğe bağlı)
+psql -U postgres -d icomfort -f 09_testler.sql
+psql -U postgres -d icomfort -f 16_roles_test.sql
 
-# 3) API
-cd ../backend
-cp .env.example .env      # şifreleri ve JWT_SECRET değerini düzenleyin
+# 3) API Gateway (arayüzü de sunar)
+cd ..\gateway
+copy .env.example .env    # PGPASSWORD = ICOMFORT_PAROLA_GATEWAY, JWT_SECRET = aşağıdaki komutun çıktısı
+node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 npm install
-npm start                 # http://localhost:3000
+node src\index.js        # http://localhost:8080
 ```
 
-Arayüze `http://localhost:3000` adresinden erişilir. API'ye ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve veritabanından alınmış örnek veriyle çalışır. `frontend/index.html` dosyası doğrudan bir statik sunucuda da açılabilir.
+Linux/macOS'ta `$env:AD = "..."` yerine `export AD=...`, `copy` yerine `cp` kullanılır.
+
+Var olan bir veritabanında parola değiştirmek için ortam değişkenini verip yalnızca `psql -U postgres -d icomfort -f 19_rol_parolalari.sql` çalıştırmak yeterlidir.
+
+Arayüz `http://localhost:8080`, API sözleşmesi `http://localhost:8080/docs` adresindedir. `JWT_SECRET` tanımlı değilse ya da 32 karakterden kısaysa gateway başlamaz (kodda yedek anahtar yoktur). Gateway'e ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve örnek veriyle çalışır.
+
+Gateway çalışırken tüm uçları ve hata durumlarını tek komutla denemek için: `node test/uclar.js` (gateway klasöründe).
 
 ### Demo öncesi (her sunumdan önce)
 
@@ -114,7 +138,7 @@ Arayüze `http://localhost:3000` adresinden erişilir. API'ye ulaşılamazsa ara
 yenilemeden ileri tarihli seferleri ve havayı tazelemek için:
 
 ```bash
-psql -d icomfort -f db/19_veri_tazele.sql          # varsayılan 2 gün ileri; -v ileri_gun=5 ile değişir
+psql -d icomfort -f db/20_veri_tazele.sql          # varsayılan 2 gün ileri; -v ileri_gun=5 ile değişir
 cd services/hava-collector && npm install && npm start   # Open-Meteo: önümüzdeki 3 günün saatlik havası
 ```
 
@@ -148,6 +172,42 @@ python canli_veri_toplayici.py --db --sifre "..."   # (isteğe bağlı) canlı a
 ```
 
 `uygulamaya_aktar.py` duraklarını, hatlarını, güzergâhlarını, araçlarını (İETT kapı no), geçmiş seferlerini (İETT sefer arşivi), gelecek seferlerini (İETT planlı tarife) ve saatlik havasını (Open-Meteo) **gerçek** kaynaktan alır. Açık veride sefer × durak yolcu sayımı olmadığından `yolcu_sayim` son 7 günün tamamlanan seferleri için 2023–2024 gerçek saatlik İstanbulkart binişlerinden **tahmini** üretilir; `fn_tahmini_doluluk` bunun üzerinden çalışır, ML servisi `doluluk_tahmini` tablosuna yazdığında onun tahmini önceliklidir. Veriyi güncellemek için script tekrar çalıştırılır (her seferinde `durak` şemasını baştan kurar).
+
+---
+
+## Render'a yayın
+
+Canlı demo bu adımlarla kuruldu. Veritabanının süresi dolunca ya da yeniden kurmak gerektiğinde aynı adımlar izlenir.
+
+**1. Veritabanı.** Render'da **New → Postgres**: Free, Frankfurt, PostgreSQL 16, Database `icomfort`.
+
+**2. Kurulum** kendi bilgisayarınızdan, veritabanı sayfasındaki **External Database URL** ile yapılır (adres parola içerir, paylaşmayın):
+
+```powershell
+chcp 65001; $env:PGCLIENTENCODING = "UTF8"
+cd db
+$env:ICOMFORT_PAROLA_GATEWAY = node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+$env:ICOMFORT_PAROLA_ADMIN   = node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+$url = Read-Host "External Database URL"
+psql $url -v ON_ERROR_STOP=1 -q -f kurulum.sql
+```
+
+> **`09_testler.sql` ve `16_roles_test.sql` Render'da çalıştırılmamalı.** Render süper kullanıcı vermediği için testlerdeki `SET ROLE` reddedilir; "analist yazamaz" testi bu yüzden veritabanı sahibi olarak çalışıp bütün hatları pasif bırakır. Testler yerel kurulumda çalıştırılır.
+
+**3. Gateway.** **New → Web Service → Public Git Repository** (`https://github.com/shaintemel/iComfort`): Free, Frankfurt, Branch `main`, Root Directory `gateway`, Build `npm ci`, Start `node src/index.js`. Ortam değişkenleri:
+
+| Değişken | Değer |
+|---|---|
+| `PGHOST` | Veritabanının iç adresi (`dpg-...-a`, External adresin ilk parçası) |
+| `PGPORT` | `5432` |
+| `PGDATABASE` | `icomfort` |
+| `PGUSER` | `gateway_app` |
+| `PGPASSWORD` | 2. adımdaki `ICOMFORT_PAROLA_GATEWAY` |
+| `JWT_SECRET` | En az 32 karakter: `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"` |
+
+`PORT` verilmez; Render kendisi atar. Ana dal güncellenince **Manual Deploy → Deploy latest commit** gerekir (depo bağlanmadan eklendiği için otomatik dağıtım yoktur).
+
+**4. Canlı araçlar.** İETT toplayıcısı kendi bilgisayarınızda çalışır ve Render veritabanına yazar. `services/iett-collector/.env` içinde `PGHOST` External adresin sunucu kısmı (`dpg-...-a.frankfurt-postgres.render.com`), `PGUSER=db_admin`, `PGPASSWORD` 2. adımdaki `ICOMFORT_PAROLA_ADMIN` ve `PGSSLMODE=require` olur. Ücretsiz veritabanı 1 GB olduğundan toplayıcı yalnızca gösterim sırasında açık tutulur.
 
 ---
 
@@ -368,3 +428,14 @@ Yetkilendirmenin testi: `psql -d icomfort -f 16_roles_test.sql`
 | Yolcu | `ayse.demir@example.com` | `Yolcu1234!` |
 | Operatör | `mehmet.op@icomfort.app` | `Operator123!` |
 | Yönetici | `admin@icomfort.app` | `Admin1234!` |
+
+
+## Arayüz testleri
+
+Rota hesabının saf mantığı (`frontend/rota-mantik.js`: aktarma bulma, rotadan sapma, saat çözümleme, sefer uyarısı, ek sefer önerisi) Node ile test edilir:
+
+```
+node --test frontend/test/rota-mantik.test.js
+```
+
+Yürüyüş yolları ve yer araması OpenStreetMap hizmetlerinden (yaya yönlendirme, Nominatim) gelir; Türkiye genelinde çalışır, internet gerektirir.
