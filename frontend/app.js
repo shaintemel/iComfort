@@ -230,6 +230,16 @@ const demoApi = (() => {
 const YOK = 'Bu uç gateway\'de henüz yok (sözleşmeye eklenmesi önerildi).';
 const yokMu = (e) => e?.durum === 404;
 
+// Cihazda kayıtlı "Bindim" yolculuğu; 24 saatten eskiyse değerlendirilemez, atılır
+function aktifYolculukOku() {
+  try {
+    const y = JSON.parse(localStorage.getItem('icomfort-yolculuk') || 'null');
+    if (y && Date.now() - new Date(y.varis).getTime() < 24 * 3600e3) return y;
+    localStorage.removeItem('icomfort-yolculuk');
+  } catch {}
+  return null;
+}
+
 // openapi yanıtlarını arayüzün iç biçimine çevirir
 const durakNormal = (d) => ({ ...d, enlem: +d.enlem, boylam: +d.boylam,
   hatlar: Array.isArray(d.hatlar) ? d.hatlar : String(d.hatlar || '').split(',').map((x) => x.trim()).filter(Boolean) });
@@ -249,13 +259,16 @@ const Uygulama = {
       giris: { acik: false, eposta: '', sifre: '', hata: '' },
       analiz: { hava: [], perf: [], hata: '' }, kullanicilar: [], yonetimHata: '',
       profilYok: false, araclar: [], kayit: false, modelTahmin: null,
+      // Yolcu katkıları (21_topluluk.sql): aktif yolculuk, değerlendirme formu, bildirimler, hat yorumları, profil
+      topluluk: { yolculuk: aktifYolculukOku(), form: null, bildirim: null, yorum: null, yorumTumu: false, yorumAcik: false,
+        yorumForm: { puan: 0, metin: '', hata: '', kaydediliyor: false }, profil: null, profilHata: '', toast: null },
       // Rota planlayıcı: başlangıç (konum/harita/durak) -> varış durağı -> doğrudan hatlar
       rota: { bas: null, basDurakId: null, yakin: [], konumHata: '', konumYukleniyor: false, secimModu: null,
         varisId: null, varisQ: '', varisAcik: false, vi: -1, sonuc: [], seciliNo: -1, yukleniyor: false, hata: '',
         dinliyor: false, okuyor: false, sesHata: '', adim: 0, arandi: false, tercih: (localStorage.getItem('icomfort-tercih') || 'dengeli'), kalkisSaat: '', rahatNo: -1, rahatFark: null, uyari: '', son: [], takip: false, takipHata: '', basQ: '', basYerler: [], basAraniyor: false, basHata: '', takipKapali: false, canli: null, elleSon: 0, komut: false, oneriBas: [], oneriVaris: [], varisNot: '', yuruyus: null, yuruSec: 0, varisNokta: null, yuruSon: null, yuruSonSec: 0, yerler: [], yerAraniyor: false, yerHata: '' },
       yaziBoyu: Math.min(Math.max(+(localStorage.getItem('icomfort-yazi') || 0), 0), 3),
     });
-    if (!['yolculuk', 'analiz', 'yonetim'].includes(s.sekme)) s.sekme = 'yolculuk';
+    if (!['yolculuk', 'analiz', 'yonetim', 'profil'].includes(s.sekme)) s.sekme = 'yolculuk';
 
     async function api(yontem, yol, govde) {
       if (s.mod === 'demo') return demoApi.istek(yontem, yol, govde, s.kullanici);
@@ -316,6 +329,8 @@ const Uygulama = {
         ]);
         s.seferler = sf; s.hava = hv;
         modelYukle();
+        bildirimYukle();
+        if ((s.topluluk.yorum?.kod || null) !== (secHat.value?.hat_kodu || null)) hatYorumYukle();
       } catch (e) { s.seferler = []; s.hata = e.message; } finally { s.yukleniyor = false; }
     }
     // Önerilen sefer için gRPC modelinin (gbr-v1) tahmini ve öğrenilmiş hava etkisi.
@@ -752,7 +767,7 @@ const Uygulama = {
         const saat = p.tahmini_kalkis ? `Yaklaşık ${saatYaz(p.tahmini_kalkis)}${pk ? ' (aktarma sonrası)' : ''} · geçmiş ortalamaya göre ${dl(bin)}`
           : sf ? `${saatYaz(sf.kalkis)} seferi · ${sf.bekleme_dk === 0 ? 'şimdi' : sf.bekleme_dk + ' dk sonra'} · ${dl(bin)}${sonrakiler.length ? ' · sonrakiler: ' + sonrakiler.join(', ') : ''}` : 'Önümüzdeki 90 dakikada sefer görünmüyor';
         a.push({ tip: 'bekle', durakId: bin, hat: p.hat_kodu, seferler: p.seferler, baslik: `${pk ? 'Aktarma: ' : ''}${durakAd(bin)} durağında ${p.hat_kodu} hattını bekle`, ayrinti: saat });
-        a.push({ tip: 'bin', durakId: bin, hat: p.hat_kodu, baslik: `${p.hat_kodu} hattına bin, ${p.durak_sayisi} durak git`, ayrinti: `${hedef(p.hat_kodu, p.yon) || 'son durak'} yönü · yaklaşık ${p.sure_dk} dk · en kalabalık yer %${Math.round(p.en_yuksek_doluluk ?? 0)} (${p.seviye})` });
+        a.push({ tip: 'bin', durakId: bin, hat: p.hat_kodu, sefer: sf ? { sefer_id: sf.sefer_id, varis: sf.kalkis } : null, baslik: `${p.hat_kodu} hattına bin, ${p.durak_sayisi} durak git`, ayrinti: `${hedef(p.hat_kodu, p.yon) || 'son durak'} yönü · yaklaşık ${p.sure_dk} dk · en kalabalık yer %${Math.round(p.en_yuksek_doluluk ?? 0)} (${p.seviye})` });
         const sonParca = pk === parcalar.length - 1;
         a.push({ tip: 'in', durakId: son, baslik: `${durakAd(son)} durağında in${sonParca ? '' : ' (aktarma)'}`, ayrinti: dl(son) });
         if (sonParca) {
@@ -966,9 +981,11 @@ const Uygulama = {
         s.token = r.token; s.kullanici = r.kullanici; s.giris.acik = false; s.giris.sifre = '';
         s.favoriler = await api('GET', '/favorites').catch(() => []);
         if (s.sekme === 'yonetim') yonetimYukle();
+        hatYorumYukle(); if (s.sekme === 'profil') profilimYukle();
       } catch (e) { s.giris.hata = e.message; }
     }
-    function cikis() { s.token = null; s.kullanici = null; s.favoriler = []; s.kullanicilar = []; }
+    function cikis() { s.token = null; s.kullanici = null; s.favoriler = []; s.kullanicilar = [];
+      s.topluluk.profil = null; s.topluluk.form = null; s.topluluk.yorumAcik = false; hatYorumYukle(); }
 
     async function analizYukle() {
       s.analiz.hata = '';
@@ -988,6 +1005,7 @@ const Uygulama = {
       if (t === 'yonetim') { yonetimYukle(); if (!s.analiz.perf.length) analizYukle(); }
       if (t === 'analiz') isiYukle();
       if (t === 'yolculuk') nextTick(() => harita?.invalidateSize());
+      if (t === 'profil') profilimYukle();
     }
 
     // -------------------- Harita (Leaflet) --------------------
@@ -1155,8 +1173,80 @@ const Uygulama = {
       if (paylasilan.length === 2 && paylasilan.every((n) => s.duraklar.some((d) => d.durak_id === n))) { durakBaslangic(paylasilan[0]); varisSec(paylasilan[1]); await nextTick(); rotaBul(); }
       setInterval(() => { if (s.sekme === 'yolculuk') seferleriYukle(); }, 60e3);
       setInterval(() => { if (s.sekme === 'yolculuk') araclariYukle(); }, 20e3);
-      addEventListener('hashchange', () => { const t = location.hash.slice(1); if (['yolculuk', 'analiz', 'yonetim'].includes(t) && t !== s.sekme) sekmeSec(t); });
+      addEventListener('hashchange', () => { const t = location.hash.slice(1); if (['yolculuk', 'analiz', 'yonetim', 'profil'].includes(t) && t !== s.sekme) sekmeSec(t); });
     });
+
+    // -------------------- Yolcu katkıları (21_topluluk.sql) --------------------
+    // Bindiği seferi değerlendirme, hat yorumları, durak bildirimleri, XP ve rozetler.
+    // Uçlar yoksa (demo) ya da hata verirse yalnızca bu parçalar gizlenir.
+    const T = s.topluluk;
+    const DOLULUK_SEC = [[1, 'Boş'], [2, 'Rahat'], [3, 'Kalabalık'], [4, 'Çok Kalabalık']];
+    const TRAFIK_SEC = [[1, 'Akıcı'], [2, 'Yoğun'], [3, 'Çok yoğun']];
+    function yolculukKaydet(y) {
+      T.yolculuk = y;
+      try { y ? localStorage.setItem('icomfort-yolculuk', JSON.stringify(y)) : localStorage.removeItem('icomfort-yolculuk'); } catch {}
+    }
+    const degerlendirilebilir = (y) => !!y && new Date(y.varis).getTime() <= Date.now() + 10 * 60e3;
+    function bindim(seferId, durakId, hatKodu, varis) {
+      if (!s.kullanici) { s.giris.hata = 'Yolculuğunu değerlendirip XP kazanmak için giriş yap.'; s.giris.acik = true; return; }
+      yolculukKaydet({ sefer_id: seferId, durak_id: durakId, hat_kodu: hatKodu, varis, durak_adi: durakAd(durakId), zaman: Date.now() });
+      toastGoster(`${hatKodu} yolculuğun kaydedildi. İndiğinde değerlendir, XP kazan.`);
+    }
+    function degerlendirmeAc() { T.form = { doluluk: 0, trafik: 0, puan: 0, yorum: '', hata: '', gonderiliyor: false }; }
+    async function degerlendirmeGonder(ev) {
+      ev?.preventDefault();
+      const f = T.form, y = T.yolculuk; if (!f || !y) return;
+      if (!f.doluluk || !f.trafik || !f.puan) { f.hata = 'Doluluk, trafik ve puanı seç.'; return; }
+      f.gonderiliyor = true; f.hata = '';
+      try {
+        const r = await api('POST', `/trips/${y.sefer_id}/review`, { durak_id: y.durak_id, doluluk: f.doluluk, trafik: f.trafik, puan: f.puan,
+          ...(f.yorum.trim() ? { yorum: f.yorum.trim() } : {}) });
+        T.form = null; yolculukKaydet(null); kazanimGoster(r);
+        bildirimYukle(); hatYorumYukle(); if (T.profil) profilimYukle();
+      } catch (e) {
+        f.hata = yokMu(e) ? YOK : e.durum === 409 ? 'Bu yolculuğu zaten değerlendirmişsin.' : e.message;
+        if (e.durum === 409) yolculukKaydet(null);
+      } finally { f.gonderiliyor = false; }
+    }
+    let toastZaman = null;
+    function toastGoster(m) { T.toast = m; clearTimeout(toastZaman); toastZaman = setTimeout(() => (T.toast = null), 6000); }
+    function kazanimGoster(r) {
+      const rz = (r?.yeni_rozetler || []).map((x) => x.ad);
+      toastGoster(`Teşekkürler! +${r?.kazanilan_xp ?? 0} XP${r?.profil ? ` · Seviye ${r.profil.seviye}` : ''}${rz.length ? ` · Yeni rozet: ${rz.join(', ')}` : ''}`);
+    }
+    async function bildirimYukle() {
+      const id = s.durakId; if (!id) { T.bildirim = null; return; }
+      try { const r = await api('GET', `/stops/${id}/reports?dk=30`); if (s.durakId === id) T.bildirim = r; }
+      catch { if (s.durakId === id) T.bildirim = null; }
+    }
+    async function hatYorumYukle() {
+      const kod = secHat.value?.hat_kodu || null;
+      if (!kod) { T.yorum = null; return; }
+      try {
+        const r = await api('GET', `/lines/${encodeURIComponent(kod)}/reviews`);
+        if ((secHat.value?.hat_kodu || null) !== kod) return;
+        T.yorum = { kod, ...r };
+        const b = r.yorumlar.find((x) => x.benim);
+        T.yorumForm = { puan: b?.puan || 0, metin: b?.metin || '', hata: '', kaydediliyor: false };
+      } catch (e) { T.yorum = { kod, yok: true }; }
+    }
+    async function hatYorumKaydet(ev) {
+      ev?.preventDefault();
+      const f = T.yorumForm, kod = T.yorum?.kod; if (!kod) return;
+      if (!f.puan) { f.hata = 'Puan seç.'; return; }
+      f.kaydediliyor = true; f.hata = '';
+      try {
+        const r = await api('PUT', `/lines/${encodeURIComponent(kod)}/reviews`, { puan: f.puan, ...(f.metin.trim() ? { metin: f.metin.trim() } : {}) });
+        if (r?.yeni) kazanimGoster(r); else toastGoster('Yorumun güncellendi.');
+        T.yorumAcik = false; await hatYorumYukle(); if (T.profil) profilimYukle();
+      } catch (e) { f.hata = yokMu(e) ? YOK : e.message; } finally { f.kaydediliyor = false; }
+    }
+    async function profilimYukle() {
+      if (!s.kullanici) return;
+      T.profilHata = '';
+      try { T.profil = await api('GET', '/me/profile'); }
+      catch (e) { T.profil = null; T.profilHata = yokMu(e) ? YOK : e.message; }
+    }
 
     // -------------------- Görünüm parçaları --------------------
     const rozet = (kod) => h('span', { class: 'badge', style: { background: hatRenk(kod) } }, kod);
@@ -1209,6 +1299,7 @@ const Uygulama = {
             h('small', secHat.value
               ? `${r.ayni_hat ? 'Beklediğiniz hat' : 'Alternatif hat'} · konfor ${r.konfor_puani ?? '–'}`
               : [r.plaka, r.yon === 'G' ? 'gidiş' : 'dönüş'].filter(Boolean).join(' · ')),
+            bindimDugmesi(r),
           ]),
           h('div', { class: 'eta mono' }, [saatYaz(r.varis_zamani), h('small', r.bekleme_dk === 0 ? 'şimdi' : `${r.bekleme_dk} dk`)]),
           h('div', { class: ['meter', r.tahmini_oran > 100 && 'over'] }, [
@@ -1249,6 +1340,7 @@ const Uygulama = {
         (() => { const u = ge.tip === 'bekle' ? RM.seferUyarisi(ge.seferler) : null;
           return u ? h('div', { class: 'uyari', role: 'status' }, `İlk sefer %${Math.round(u.ilk.oran)} dolu görünüyor. ${u.bekle_dk} dk sonraki sefer (${saatYaz(u.alt.kalkis)}) %${Math.round(u.alt.oran)}: onu beklemeyi düşünün.`) : null; })(),
         rota.uyari ? h('div', { class: 'uyari', role: 'alert' }, [rota.uyari, rota.uyari.startsWith('Rotadan') && rota.canli ? h('button', { class: 'mini', onClick: async () => { const c = rota.canli; rota.uyari = ''; await baslangicAyarla(c.enlem, c.boylam, 'Konumunuz', 'konum'); rotaBul(); } }, 'Konumumdan yeniden bul') : null]) : null,
+        adimYolculukDugmesi(ge),
         ge.tip === 'yuru' ? yuruPaneli() : null,
         ge.tip === 'yuruSon' ? yuruPaneli(rota.yuruSon, rota.yuruSonSec, (k) => { rota.yuruSonSec = k; }) : null,
         h('div', { class: 'adim-dugme' }, [
@@ -1402,6 +1494,131 @@ const Uygulama = {
       ]);
     }
 
+    // -------------------- Yolcu katkıları: görünüm --------------------
+    const tarihYaz = (t) => new Date(t).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', timeZone: 'Europe/Istanbul' });
+    const puanYaz = (p) => (p == null ? '–' : Number(p).toFixed(1).replace('.', ','));
+    const yildizlar = (deger, ayarla, etiket) => h('div', { class: 'yildiz', role: 'radiogroup', 'aria-label': etiket },
+      [1, 2, 3, 4, 5].map((n) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(deger === n), 'aria-label': `${n} yıldız`,
+        class: n <= deger ? 'dolu' : '', onClick: () => ayarla(n) }, '★')));
+    const secenekler = (liste, deger, ayarla, etiket) => h('div', { class: 'secim', role: 'radiogroup', 'aria-label': etiket },
+      liste.map(([n, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(deger === n), onClick: () => ayarla(n) }, t)));
+
+    function bindimDugmesi(r) {
+      if (s.mod !== 'canli' || r.bekleme_dk == null || r.bekleme_dk > 10) return null;
+      const bu = T.yolculuk?.sefer_id === r.sefer_id;
+      return h('button', { class: ['bindim', bu && 'secili'], 'aria-pressed': String(bu),
+        title: 'Bu sefere bindiysen işaretle; indikten sonra değerlendirip XP kazan',
+        onClick: () => (bu ? yolculukKaydet(null) : bindim(r.sefer_id, s.durakId, r.hat_kodu, r.varis_zamani)) }, bu ? 'Bindin ✓' : 'Bindim');
+    }
+    function adimYolculukDugmesi(ge) {
+      if (s.mod !== 'canli') return null;
+      if (ge.tip === 'bin' && ge.sefer) {
+        const bu = T.yolculuk?.sefer_id === ge.sefer.sefer_id;
+        return h('button', { class: 'mini', 'aria-pressed': String(bu), onClick: () => bindim(ge.sefer.sefer_id, ge.durakId, ge.hat, ge.sefer.varis) },
+          bu ? 'Bindin ✓ İndiğinde değerlendir' : 'Bu sefere bindim');
+      }
+      if ((ge.tip === 'in' || ge.tip === 'var') && degerlendirilebilir(T.yolculuk) && s.kullanici)
+        return h('button', { class: 'btn', onClick: degerlendirmeAc }, 'Yolculuğunu değerlendir (+10 XP)');
+      return null;
+    }
+    function aktifYolculuk() {
+      const y = T.yolculuk; if (!y || !s.kullanici) return null;
+      const hazir = degerlendirilebilir(y);
+      return h('div', { class: 'yolculuk-aktif', role: 'status' }, [
+        rozet(y.hat_kodu),
+        h('div', { class: 'ya-metin' }, [h('strong', `${y.durak_adi || 'Durak'} durağından bindin · ${saatYaz(y.varis)}`),
+          h('small', hazir ? 'Yolculuğun nasıl geçti? Değerlendir, +10 XP kazan.' : 'Araç durağa geldiğinde değerlendirebilirsin.')]),
+        h('button', { class: 'btn', disabled: !hazir, onClick: degerlendirmeAc }, 'Değerlendir'),
+        h('button', { class: 'mini', 'aria-label': 'Yolculuğu kaldır', title: 'Yolculuğu kaldır', onClick: () => yolculukKaydet(null) }, '✕'),
+      ]);
+    }
+    function bildirimSatiri() {
+      const b = T.bildirim; if (!b || b.durak_id !== s.durakId) return null;
+      const kod = secHat.value?.hat_kodu;
+      const hatlar = b.hatlar.filter((x) => !kod || x.hat_kodu === kod);
+      return h('p', { class: 'bildirim' }, hatlar.length
+        ? [h('span', { class: 'canli-nokta', 'aria-hidden': 'true' }), 'Yolcu bildirimleri, son 30 dk: ',
+           ...hatlar.flatMap((x, k) => [k ? ' · ' : '', h('b', x.hat_kodu), ` ${x.bildirim_sayisi} kişi, çoğunluk ${x.baskin_doluluk.toLocaleLowerCase('tr')}, trafik ${x.baskin_trafik.toLocaleLowerCase('tr')}`])]
+        : 'Son 30 dakikada bu durak için yolcu bildirimi yok.');
+    }
+    function hatYorumlari() {
+      const y = T.yorum; if (!secHat.value || !y || y.yok || y.kod !== secHat.value.hat_kodu) return null;
+      const o = y.ozet, f = T.yorumForm, benim = y.yorumlar.find((x) => x.benim);
+      const liste = T.yorumTumu ? y.yorumlar : y.yorumlar.slice(0, 3);
+      return h('div', { class: 'yorum-bolum' }, [
+        adim(4, `${y.kod} hattı hakkında yolcular`, h('span', { style: { marginLeft: 'auto', fontWeight: 400 } },
+          o.yorum_sayisi ? `★ ${puanYaz(o.ort_yorum_puani)} · ${o.yorum_sayisi} yorum` : 'Henüz yorum yok')),
+        o.yolculuk_sayisi ? h('p', { class: 'note yorum-not' }, `${o.yolculuk_sayisi} yolculuk değerlendirmesi · ortalama ★ ${puanYaz(o.ort_yolculuk_puani)}`) : null,
+        ...liste.map((x) => h('div', { class: ['yorum', x.benim && 'benim'], key: x.yorum_id }, [
+          h('div', { class: 'yorum-ust' }, [
+            h('span', { class: 'yild', 'aria-label': `${x.puan} yıldız` }, '★'.repeat(x.puan) + '☆'.repeat(5 - x.puan)),
+            h('b', x.benim ? 'Senin yorumun' : x.yazar), h('small', tarihYaz(x.guncelleme))]),
+          x.metin ? h('p', x.metin) : null])),
+        y.yorumlar.length > 3 ? h('button', { class: 'linkbtn', onClick: () => (T.yorumTumu = !T.yorumTumu) },
+          T.yorumTumu ? 'Daha az göster' : `Tüm yorumlar (${y.yorumlar.length})`) : null,
+        !s.kullanici ? h('button', { class: 'mini', onClick: () => (s.giris.acik = true) }, 'Yorum yazmak için giriş yap')
+        : !T.yorumAcik ? h('button', { class: 'mini', onClick: () => (T.yorumAcik = true) }, benim ? 'Yorumunu düzenle' : 'Bu hatta yorum yaz (+5 XP)')
+        : h('form', { class: 'yorum-form', onSubmit: hatYorumKaydet }, [
+            yildizlar(f.puan, (n) => (f.puan = n), 'Hat puanı'),
+            h('textarea', { rows: 3, maxlength: 500, placeholder: 'Bu hat hakkında ne düşünüyorsun? (isteğe bağlı)', 'aria-label': 'Yorum',
+              value: f.metin, onInput: (e) => (f.metin = e.target.value) }),
+            f.hata ? h('p', { class: 'err' }, f.hata) : null,
+            h('div', { class: 'satir' }, [h('button', { class: 'btn', type: 'submit', disabled: f.kaydediliyor }, 'Kaydet'),
+              h('button', { class: 'mini', type: 'button', onClick: () => (T.yorumAcik = false) }, 'Vazgeç')])]),
+      ]);
+    }
+    function degerlendirmePenceresi() {
+      const f = T.form, y = T.yolculuk; if (!f || !y) return null;
+      return h('div', { class: 'veil', onClick: (e) => { if (e.target === e.currentTarget) T.form = null; } },
+        h('form', { class: 'dialog degerlendir', onSubmit: degerlendirmeGonder, 'aria-label': 'Yolculuk değerlendirmesi' }, [
+          h('h2', 'Yolculuğun nasıl geçti?'),
+          h('p', { class: 'note', style: { margin: 0 } }, `${y.hat_kodu} · ${y.durak_adi} · ${saatYaz(y.varis)}`),
+          h('div', { class: 'alan' }, [h('span', 'Araç ne kadar doluydu?'), secenekler(DOLULUK_SEC, f.doluluk, (n) => (f.doluluk = n), 'Araç doluluğu')]),
+          h('div', { class: 'alan' }, [h('span', 'Yol ve trafik nasıldı?'), secenekler(TRAFIK_SEC, f.trafik, (n) => (f.trafik = n), 'Trafik')]),
+          h('div', { class: 'alan' }, [h('span', 'Genel puan'), yildizlar(f.puan, (n) => (f.puan = n), 'Genel puan')]),
+          h('label', ['Kısa yorum (isteğe bağlı)', h('textarea', { rows: 3, maxlength: 280, value: f.yorum, onInput: (e) => (f.yorum = e.target.value) }),
+            h('small', { class: 'sayac' }, `${f.yorum.length}/280`)]),
+          f.hata ? h('p', { class: 'err' }, f.hata) : null,
+          h('button', { class: 'btn', type: 'submit', disabled: f.gonderiliyor }, f.gonderiliyor ? 'Gönderiliyor…' : 'Gönder (+10 XP)'),
+          h('button', { class: 'btn ghost', type: 'button', onClick: () => (T.form = null) }, 'Vazgeç'),
+        ]));
+    }
+    const toast = () => (T.toast ? h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' }, T.toast) : null);
+    function profilim() {
+      const bas = h('h1', 'Profilim');
+      if (!s.kullanici) return h('main', { class: 'page' }, [bas, h('p', { class: 'lead' }, 'Profilini görmek için giriş yap.'),
+        h('button', { class: 'btn', onClick: () => (s.giris.acik = true) }, 'Giriş yap')]);
+      if (T.profilHata) return h('main', { class: 'page' }, [bas, h('p', { class: 'err' }, T.profilHata)]);
+      const v = T.profil, p = v?.profil;
+      if (!p) return h('main', { class: 'page' }, [bas, h('p', { class: 'note' }, 'Yükleniyor…')]);
+      return h('main', { class: 'page profil' }, [
+        bas,
+        h('p', { class: 'lead' }, 'Yolculuklarını değerlendirip hat yorumları yazdıkça XP ve rozet kazanırsın. Bildirimlerin durakta diğer yolculara görünür ve tahminlerin ne kadar doğru olduğunu ölçmemize yardım eder.'),
+        h('div', { class: 'profil-ust' }, [
+          h('section', { class: 'card seviye-kart' }, [
+            h('div', { class: 'seviye-no' }, [h('small', 'Seviye'), h('strong', String(p.seviye))]),
+            h('div', { style: { flex: 1 } }, [h('h3', `${p.toplam_xp} XP`),
+              h('div', { class: 'xpbar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(p.seviye_ici_xp), 'aria-label': 'Sonraki seviyeye ilerleme' },
+                h('i', { style: { width: p.seviye_ici_xp + '%' } })),
+              h('p', { class: 'note', style: { margin: '6px 0 0' } }, `Seviye ${p.seviye + 1} için ${100 - p.seviye_ici_xp} XP kaldı`)])]),
+          h('section', { class: 'card sayilar' }, [['Yolculuk', p.yolculuk_sayisi], ['Hat yorumu', p.yorum_sayisi], ['Rozet', `${p.rozet_sayisi}/${v.rozetler.length}`]]
+            .map(([t, n]) => h('div', [h('strong', String(n)), h('small', t)]))),
+        ]),
+        h('section', { class: 'card' }, [h('h3', 'Rozetler'), h('p', { class: 'note' }, 'Rozetleri veritabanı verir; katkı yaptıkça kendiliğinden açılır.'),
+          h('ul', { class: 'rozetler' }, v.rozetler.map((r) => h('li', { class: r.kazanildi ? 'var' : 'yok', key: r.rozet_kodu }, [
+            h('span', { class: 'rozet-ikon', 'aria-hidden': 'true' }, r.kazanildi ? '★' : '☆'),
+            h('div', [h('strong', r.ad), h('small', r.kazanildi ? `Kazanıldı · ${tarihYaz(r.kazanma)} · ${r.aciklama}` : `Henüz yok · ${r.aciklama}`)])])))]),
+        h('section', { class: 'card' }, [h('h3', 'Son katkıların'),
+          v.katkilar.length ? h('ul', { class: 'katkilar' }, v.katkilar.map((k) => h('li', { key: k.tur + k.kayit_id }, [
+            rozet(k.hat_kodu),
+            h('div', { style: { flex: 1, minWidth: 0 } }, [
+              h('strong', k.tur === 'yolculuk' ? `${k.durak_adi} · ${k.doluluk}, trafik ${String(k.trafik).toLocaleLowerCase('tr')}` : 'Hat yorumu'),
+              h('small', `★ ${k.puan} · ${tarihYaz(k.olusturma)}${k.metin ? ` · “${k.metin}”` : ''}`)]),
+            k.xp ? h('span', { class: 'pill' }, `+${k.xp} XP`) : null])))
+          : h('p', { class: 'note' }, 'Henüz katkın yok. Yolculuk sekmesinde bir sefere "Bindim" deyip indikten sonra değerlendirebilirsin.')]),
+      ]);
+    }
+
     function yolculuk() {
       const d = durak.value;
       return h('div', { class: 'trip', style: { display: s.sekme === 'yolculuk' ? '' : 'none' } }, [
@@ -1409,6 +1626,7 @@ const Uygulama = {
           s.favoriler.length ? h('div', { class: 'favs' }, s.favoriler.map((f) => h('button', {
             class: 'fav', onClick: () => durakSec(f.durak_id, f.hat_id ?? null),
           }, `★ ${f.etiket ? f.etiket + ' · ' : ''}${f.durak_adi}${f.hat_kodu ? ' · ' + f.hat_kodu : ''}`))) : null,
+          aktifYolculuk(),
           rotaPlanla(),
           adim(1, 'Durak ve hat seçimi'),
           h('div', { class: 'search' }, [
@@ -1434,6 +1652,7 @@ const Uygulama = {
                   [h('span', { style: { width: '10px', height: '10px', borderRadius: '50%', background: hatRenk(k) } }), k]);
               }),
             ]),
+            bildirimSatiri(),
           ]) : null,
           adim(2, 'Kalabalık analizi ve öneri', s.yukleniyor ? h('span', { style: { marginLeft: 'auto', fontWeight: 400 } }, 'güncelleniyor…') : null),
           oneriKarti(),
@@ -1441,6 +1660,7 @@ const Uygulama = {
           adim(3, 'Gün içi doluluk', h('div', { class: 'seg', role: 'group' }, [['hafta_ici', 'Hafta içi'], ['hafta_sonu', 'Hafta sonu']].map(([k, t]) =>
             h('button', { 'aria-pressed': String(s.gun === k), onClick: () => { s.gun = k; profilYukle(); } }, t)))),
           gunProfili(),
+          hatYorumlari(),
         ]),
         h('div', { class: 'mapwrap' }, [h('div', { id: 'harita', ref: haritaEl, role: 'application', 'aria-label': 'Hat ve durak haritası' })]),
       ]);
@@ -1600,7 +1820,7 @@ const Uygulama = {
         h('div', { class: 'yazi ayar', role: 'group', 'aria-label': 'Görünüm' }, [
           h('button', { 'aria-pressed': String(gorunum.kontrast), title: 'Yüksek kontrast', onClick: () => gorunumDegistir('kontrast') }, 'Kontrast'),
           h('button', { 'aria-pressed': String(gorunum.basit), title: 'Basit mod: büyük düğmeler, az seçenek', onClick: () => gorunumDegistir('basit') }, 'Basit')]),
-        h('nav', { class: 'tabs', role: 'tablist' }, [['yolculuk', 'Yolculuk'], ['analiz', 'Analiz'], ['yonetim', 'Yönetim']].map(([k, t]) =>
+        h('nav', { class: 'tabs', role: 'tablist' }, [['yolculuk', 'Yolculuk'], ['analiz', 'Analiz'], ['yonetim', 'Yönetim'], ...(s.kullanici ? [['profil', 'Profil']] : [])].map(([k, t]) =>
           h('button', { class: 'tab', role: 'tab', 'aria-selected': String(s.sekme === k), onClick: () => sekmeSec(k) }, t))),
         s.kullanici
           ? h('button', { class: 'who', onClick: cikis, title: 'Çıkış yap' }, `${s.kullanici.ad_soyad.split(' ')[0]} · ${s.kullanici.rol} ✕`)
@@ -1610,7 +1830,10 @@ const Uygulama = {
       yolculuk(),
       s.sekme === 'analiz' ? analiz() : null,
       s.sekme === 'yonetim' ? yonetim() : null,
+      s.sekme === 'profil' ? profilim() : null,
       girisPenceresi(),
+      degerlendirmePenceresi(),
+      toast(),
     ]);
   },
 };

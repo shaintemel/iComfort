@@ -72,6 +72,8 @@ db/
   15_roles.sql           Yetkilendirme tamamlama: varsayılan yetkiler, Üye 3 nesnelerinin yetkileri, v_yetki_matrisi
   16_roles_test.sql      15_roles.sql'in test betiği (her satır [OK] yazmalı)
   20_veri_tazele.sql     Demo öncesi ileri tarihli sefer üretir (kurulum gününden bağımsız; kuruluma dahil değil)
+  21_topluluk.sql        Yolcu katkıları: yolculuk değerlendirmesi, hat yorumu, XP ve rozetler
+  21_topluluk_test.sql   21_topluluk.sql'in test betiği (her satır [OK] yazmalı; değişiklikleri geri alır)
 backend/
   src/server.js          REST uç noktaları
   src/db.js              Bağlantı havuzları, RLS için kullanıcı bağlamı
@@ -131,6 +133,18 @@ Var olan bir veritabanında parola değiştirmek için ortam değişkenini verip
 Arayüz `http://localhost:8080`, API sözleşmesi `http://localhost:8080/docs` adresindedir. `JWT_SECRET` tanımlı değilse ya da 32 karakterden kısaysa gateway başlamaz (kodda yedek anahtar yoktur). Gateway'e ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve örnek veriyle çalışır.
 
 Gateway çalışırken tüm uçları ve hata durumlarını tek komutla denemek için: `node test/uclar.js` (gateway klasöründe).
+
+### Yolcu katkıları: değerlendirme, hat yorumu, XP ve rozetler
+
+Giriş yapan yolcu, durağa 10 dakika içinde gelecek bir seferde **Bindim** der (sefer listesinde ya da rota planlayıcının "bin" adımında). İndikten sonra yolculuğu değerlendirir: araç doluluğu (Boş–Çok kalabalık), yol/trafik durumu, 1–5 puan ve isteğe bağlı kısa yorum. Hat seçildiğinde durak panelinde o hattın yorumları ve puanı görünür; yolcu hatta bir yorum yazar ya da yorumunu günceller.
+
+- **Durak ekranı:** son 30 dakikanın yolcu bildirimleri tahminin yanında gösterilir ("34: 3 kişi, çoğunluk kalabalık"). Yalnızca toplu sayı döner, kişi bilgisi içermez.
+- **XP:** yolculuk değerlendirmesi +10, hatta ilk yorum +5, günün ilk katkısı +5. Seviye = XP / 100 + 1. Altı rozet (İlk yolculuk, İlk söz, Kâşif, Hafta sonu gezgini, Düzenli yolcu, Deneyimli). **Profil** sekmesi XP, seviye, rozetler ve son katkıları gösterir.
+- **Güvenlik:** XP ve rozetleri veritabanı tetikleyicileri verir; uygulama rolü bu tablolara yazamaz. Bir sefer bir kez, son 24 saatte en fazla 20 yolculuk değerlendirilebilir; sefer henüz gelmediyse ya da durak güzergâhta değilse kayıt reddedilir. Değerlendirmeler RLS ile yalnızca sahibine görünür, hat yorumlarında yazar adı maskelidir (`A*** D****`). Operatör uygunsuz yorumu silebilir.
+- **Analiz:** `v_bildirim_tahmin_karsilastirma` yolcu bildirimini tahminle karşılaştırır (analist ve ML servisi okur, kişi bilgisi yok).
+- **Uçlar:** `POST /trips/{sefer_id}/review`, `GET` ve `PUT /lines/{hat_kodu}/reviews`, `GET /stops/{durak_id}/reports`, `GET /me/profile` (ayrıntı: `gateway/openapi.yaml`, `/docs`). Test: `node gateway/test/topluluk.js` (gateway çalışırken).
+
+Var olan bir veritabanına eklemek için: `psql -U postgres -d icomfort -f db/21_topluluk.sql` (yeni kurulumda `kurulum.sql` çalıştırır; tekrar çalıştırmak güvenlidir). Demo hesapları varsa birkaç örnek yorum ve bildirim de eklenir.
 
 ### Demo öncesi (her sunumdan önce)
 
