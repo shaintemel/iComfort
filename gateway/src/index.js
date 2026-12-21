@@ -372,6 +372,22 @@ app.get(`${API}/me/profile`, jetonGerekli(), sar(async (i, y) => {
   }));
 }));
 
+// Haftalık XP sıralaması: adlar maskeli, kullanıcı kimliği dönmez
+app.get(`${API}/leaderboard`, sar(async (i, y) => {
+  y.json(await islem(i.kullanici?.sub, async (c) => {
+    const r = await c.query(
+      `SELECT sira, ad, haftalik_xp, benim FROM durak.v_haftalik_siralama ORDER BY sira LIMIT 10`);
+    return r.rows;
+  }));
+}));
+
+// Yolcu bildirimi ile tahmin uyumu (hat bazında toplu sayılar)
+app.get(`${API}/analytics/report-vs-forecast`, sar(async (_i, y) => {
+  y.json(await sorgu(
+    `SELECT hat_kodu, bildirim_sayisi, uyumlu_sayisi, uyum_yuzdesi::float8 AS uyum_yuzdesi
+       FROM durak.v_bildirim_tahmin_ozet ORDER BY hat_kodu`));
+}));
+
 // --- Analiz (salt okunur toplu veri; kişisel veri içermez) ------------
 app.get(`${API}/analytics/weather`, sar(async (_i, y) => {
   y.json(await sorgu(

@@ -36,6 +36,8 @@
 \i 19_rol_parolalari.sql
 \echo '>> 21 Yolcu katkıları: değerlendirme, hat yorumu, XP ve rozetler'
 \i 21_topluluk.sql
+\echo '>> 22 Haftalık sıralama ve bildirim-tahmin özeti'
+\i 22_siralama_karsilastirma.sql
 
 -- 13 (performans ölçümü), 14 (indeksler) ve 18 (sentetik dolgu) bilinçli
 -- olarak burada DEĞİLDİR. İndeksler kurulumla birlikte oluşturulsaydı

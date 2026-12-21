@@ -2,7 +2,7 @@
 // Güncelleme mantığı: kabuk dosyaları (html/js/manifest) önce ağdan alınır, böylece
 // yeni sürüm yayınlanınca bir sonraki açılışta gelir; ağ yoksa son kopya kullanılır.
 // Bu dosyanın içeriği değişince tarayıcı yeni worker'ı kendiliğinden kurar.
-const SURUM = 'icomfort-v2';
+const SURUM = 'icomfort-v3';
 const KABUK = ['./', 'index.html', 'app.js', 'rota-mantik.js', 'demo-veri.js', 'manifest.webmanifest',
                'ikon/icon-192.png', 'ikon/icon-512.png'];
 
