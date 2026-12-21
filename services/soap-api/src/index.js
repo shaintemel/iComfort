@@ -7,7 +7,15 @@ const fs   = require("fs");
 const path = require("path");
 const { Pool } = require("pg");
 
-const havuz = new Pool();
+// Bağlantı 5 sn'de kurulamazsa istek Fault ile döner, asılı kalmaz.
+const havuz = new Pool({ connectionTimeoutMillis: 5000 });
+
+// Havuzda boşta bekleyen bağlantı koparsa (veritabanı yeniden başladı) pg bir
+// "error" olayı yayar; dinleyen olmazsa Node süreci kapanır. Kopan bağlantı
+// havuzdan zaten atılır, sonraki istek yenisini açar.
+havuz.on("error", (hata) => {
+  console.error(`[havuz] bosta bekleyen baglanti koptu: ${hata.code ?? "-"} ${hata.message}`);
+});
 const PORT  = 8081;
 const YOL   = "/soap/durak";
 
@@ -21,6 +29,18 @@ async function sorgu(metin, parametreler = []) {
   }
 }
 
+// İstemcinin düzeltebileceği hata (geçersiz girdi, olmayan kayıt):
+// Fault kodu soap:Client olur. Diğer hatalar soap:Server.
+class IstemciHatasi extends Error {}
+
+// "12" ve 12 kabul, "12abc", "1.5", "-3", "0" reddedilir (null döner).
+const pozitifTamsayi = (x) => {
+  const m = String(x ?? "").trim();
+  if (!/^\d+$/.test(m)) return null;
+  const n = Number(m);
+  return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : null;
+};
+
 // Promise döndüren işlevi node-soap'ın beklediği geri çağırma biçimine sarar.
 function uc(islev) {
   return function (args, callback) {
@@ -29,7 +49,7 @@ function uc(islev) {
       .catch((hata) =>
         callback({
           Fault: {
-            Code:   { Value: "soap:Server" },
+            Code:   { Value: hata instanceof IstemciHatasi ? "soap:Client" : "soap:Server" },
             Reason: { Text: hata.message },
           },
         })
@@ -76,11 +96,57 @@ const servis = {
             HatKodu:      s.hat_kodu,
             HatAdi:       s.hat_adi,
             Yon:          s.yon,
-            VarisZamani:  s.varis_zamani,
+            // node-soap Date nesnesini yazamaz (boş eleman çıkar); ISO metne çevrilir.
+            VarisZamani:  s.varis_zamani ? new Date(s.varis_zamani).toISOString() : null,
             BeklemeDk:    s.bekleme_dk,
             DolulukOrani: s.tahmini_oran,
             Seviye:       s.seviye,
             Onerilen:     s.onerilen,
+          })),
+        };
+      }),
+
+      // İki durak arası doğrudan rotalar. Gateway'deki GET /routes ile aynı
+      // veritabanı fonksiyonu (fn_rota_dogrudan): iki protokol, tek iş kuralı.
+      GetRota: uc(async (a) => {
+        const bas   = pozitifTamsayi(a.BaslangicDurakId);
+        const varis = pozitifTamsayi(a.VarisDurakId);
+        if (!bas || !varis) {
+          throw new IstemciHatasi("BaslangicDurakId ve VarisDurakId pozitif tamsayı olmalı");
+        }
+        if (bas === varis) throw new IstemciHatasi("Başlangıç ve varış aynı durak olamaz");
+        let zaman = new Date();
+        if (a.Zaman !== undefined && a.Zaman !== null && a.Zaman !== "") {
+          zaman = new Date(a.Zaman);
+          if (Number.isNaN(zaman.getTime())) throw new IstemciHatasi("Zaman geçerli bir tarih olmalı");
+        }
+
+        const duraklar = await sorgu(
+          "SELECT durak_id, durak_adi FROM durak.durak WHERE durak_id IN ($1, $2)",
+          [bas, varis]
+        );
+        const ad = Object.fromEntries(duraklar.map((d) => [d.durak_id, d.durak_adi]));
+        if (!ad[bas])   throw new IstemciHatasi(`Başlangıç durağı bulunamadı: ${bas}`);
+        if (!ad[varis]) throw new IstemciHatasi(`Varış durağı bulunamadı: ${varis}`);
+
+        const satirlar = await sorgu(
+          "SELECT * FROM durak.fn_rota_dogrudan($1, $2, $3)",
+          [bas, varis, zaman]
+        );
+        return {
+          Rota: satirlar.map((r) => ({
+            HatKodu:         r.hat_kodu,
+            Yon:             r.yon,
+            BinisDurakId:    r.binis_durak_id,
+            BinisDurakAdi:   ad[r.binis_durak_id],
+            InisDurakId:     r.inis_durak_id,
+            InisDurakAdi:    ad[r.inis_durak_id],
+            DurakSayisi:     r.durak_sayisi,
+            SureDk:          r.sure_dk,
+            SeferId:         r.sefer_id,
+            BeklemeDk:       r.bekleme_dk,
+            EnYuksekDoluluk: r.en_yuksek_doluluk,
+            Seviye:          r.seviye,
           })),
         };
       }),

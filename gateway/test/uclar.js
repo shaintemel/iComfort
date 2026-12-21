@@ -43,7 +43,9 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) 
   const duraklar = await dene("Tüm duraklar", 200, "GET", "/stops");
   const hatlar = await dene("Hatlar", 200, "GET", "/lines");
   let durakId, seferId;
-  for (const d of Array.isArray(duraklar) ? duraklar.slice(0, 40) : []) {
+  // Gateway dakikada 120 istek kabul eder; örnek sefer aranırken sınırı
+  // zorlamamak için en çok 10 durağa bakılır.
+  for (const d of Array.isArray(duraklar) ? duraklar.slice(0, 10) : []) {
     const y = await (await fetch(`${TABAN}/stops/${d.durak_id}/arrivals`)).json().catch(() => []);
     if (y.length) { durakId = d.durak_id; seferId = y[0].sefer_id; var hatKodu = y[0].hat_kodu; break; }
   }
@@ -64,6 +66,16 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) 
   await dene("Alternatif seferler", 200, "GET", `/lines/${encodeURIComponent(hatKodu)}/alternatives?stop_id=${durakId}`);
   await dene("Alternatif, stop_id yok", 400, "GET", `/lines/${encodeURIComponent(hatKodu)}/alternatives`);
   await dene("Alternatif, olmayan hat", 404, "GET", `/lines/YOKHAT/alternatives?stop_id=${durakId}`);
+
+  // --- rota (from/to için listedeki ilk iki durak)
+  const d1 = duraklar?.[0]?.durak_id ?? 1, d2 = duraklar?.[1]?.durak_id ?? 2;
+  const rota = await dene("Rota", 200, "GET", `/routes?from=${d1}&to=${d2}`);
+  if (Array.isArray(rota) && rota.length === 0)
+    sonuclar[sonuclar.length - 1].ozet = "[0 kayıt] (bu çift için yaklaşan seferli hat yok)";
+  await dene("Rota, aynı durak", 400, "GET", `/routes?from=${d1}&to=${d1}`);
+  await dene("Rota, olmayan durak", 404, "GET", `/routes?from=${d1}&to=99999`);
+  await dene("Rota, harf içeren değer", 400, "GET", `/routes?from=abc&to=${d2}`);
+  await dene("Rota, geçersiz tarih", 400, "GET", `/routes?from=${d1}&to=${d2}&at=yarin`);
 
   // --- canlı
   await dene("Canlı araçlar (son 30 dk)", 200, "GET", "/live/vehicles");
@@ -115,6 +127,8 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton, hamGovde } = {}) 
   for (const r of sonuclar)
     console.log(`${r.atlandi ? "--" : r.tamam ? "OK" : "!!"} ${gen(r.ad, 34)} ${gen(r.istek, 52)} ${gen(r.beklenen, 7)} ${gen(r.durum, 6)} ${r.ozet ?? ""}`);
   const hatali = sonuclar.filter((r) => !r.tamam).length;
+  if (sonuclar.some((r) => r.durum === 429))
+    console.log("\nNot: 429 = gateway'in dakikada 120 istek sınırı aşıldı. Betik üst üste çalıştırıldıysa bir dakika bekleyip tekrar deneyin.");
   const atlanan = sonuclar.filter((r) => r.atlandi).length;
   const denenen = sonuclar.length - atlanan;
   console.log(`\n${denenen} istek, ${denenen - hatali} beklendiği gibi, ${hatali} farklı` +

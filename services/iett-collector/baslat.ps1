@@ -38,10 +38,20 @@ if (-not (Test-Path (Join-Path $KLASOR "node_modules"))) {
 New-Item -ItemType Directory -Force -Path $LOG_KLASORU | Out-Null
 
 # Satırı ekrana ve o günün log dosyasına yazar.
+# OneDrive gibi eşitleme programları dosyayı kısa süre kilitleyebilir:
+# birkaç kez denenir, yine olmazsa yalnızca o log satırı atlanır
+# (ekrandaki çıktı ve toplayıcının kendisi etkilenmez).
 function Yaz([string]$satir) {
     Write-Host $satir
     $dosya = Join-Path $LOG_KLASORU ("collector-{0}.log" -f (Get-Date -Format "yyyy-MM-dd"))
-    Add-Content -Path $dosya -Value $satir -Encoding UTF8
+    for ($deneme = 1; $deneme -le 5; $deneme++) {
+        try {
+            Add-Content -Path $dosya -Value $satir -Encoding UTF8 -ErrorAction Stop
+            return
+        } catch {
+            Start-Sleep -Milliseconds 200
+        }
+    }
 }
 function Damga { Get-Date -Format "yyyy-MM-dd HH:mm:ss" }
 
