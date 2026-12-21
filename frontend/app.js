@@ -588,7 +588,9 @@ const Uygulama = {
       }
       const rotaGetir = async (from, to) => {
         let l;
-        try { l = (await api('GET', `/routes?from=${from}&to=${to}`)).map(rotaNormal); }
+        // Sunucunun aktarmalı sonucu farklı biçimde (parcalar yok): yalnızca doğrudan olanlar alınır, aktarma aşağıda hesaplanır.
+        // Kalkış saati seçiliyse sunucu yerine tarayıcıdaki hesap kullanılır.
+        try { l = kalkisHedefMs() ? await rotaYerel(from, to) : (await api('GET', `/routes?from=${from}&to=${to}`)).filter((x) => x.tip !== 'aktarmali').map(rotaNormal); }
         catch (e) { if (![404, 405, 501].includes(e.durum)) throw e; l = await rotaYerel(from, to); }
         return l.length ? l : aktarmaliBul(from, to);
       };
