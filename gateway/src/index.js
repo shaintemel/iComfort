@@ -259,6 +259,119 @@ app.delete(`${API}/favorites/:favori_id`, jetonGerekli(), sar(async (i, y) => {
   );
   y.status(204).end();
 }));
+// --- Yolcu katkıları: değerlendirme, hat yorumu, XP ve rozetler ---------
+// 21_topluluk.sql. Yazma RLS altında islem() ile; XP ve rozetleri veritabanı
+// tetikleyicileri verir, burada yalnızca kazanılanlar okunup döndürülür.
+const aralikta = (x, alt, ust) => { const n = pozitifTamsayi(x); return n && n >= alt && n <= ust ? n : null; };
+const metinAl = (x, enFazla) => {
+  if (x == null || x === "") return { deger: null };
+  if (typeof x !== "string") return { hata: "Metin yazı olmalı" };
+  const t = x.trim();
+  return t.length > enFazla ? { hata: `Metin en fazla ${enFazla} karakter olabilir` } : { deger: t || null };
+};
+// Aynı işlemde (now() aynı) verilen XP ve rozetler
+async function kazanilanlar(c, kaynaklar, kayitId) {
+  const xp = await c.query(
+    `SELECT coalesce(sum(xp), 0)::int AS xp FROM durak.xp_hareket
+      WHERE kaynak_id = $1 AND kaynak = ANY($2) AND olusturma = now()`, [kayitId, kaynaklar]);
+  const rozet = await c.query(
+    `SELECT r.rozet_kodu, r.ad, r.aciklama FROM durak.kullanici_rozet kr
+       JOIN durak.rozet r USING (rozet_kodu)
+      WHERE kr.kazanma = now() ORDER BY r.sira`);
+  const profil = await c.query("SELECT toplam_xp, seviye, seviye_ici_xp FROM durak.v_benim_profilim");
+  return { kazanilan_xp: xp.rows[0].xp, yeni_rozetler: rozet.rows, profil: profil.rows[0] ?? null };
+}
+
+// Durakta son N dakikanın yolcu bildirimleri (yalnızca toplu sayılar)
+app.get(`${API}/stops/:durak_id/reports`, sar(async (i, y) => {
+  const durakId = pozitifTamsayi(i.params.durak_id);
+  if (!durakId) return y.status(400).json({ hata: "durak_id pozitif tamsayı olmalı" });
+  const dk = i.query.dk == null ? 30 : aralikta(i.query.dk, 5, 240);
+  if (!dk) return y.status(400).json({ hata: "dk 5 ile 240 arasında olmalı" });
+  const r = await sorgu(
+    `SELECT hat_kodu, bildirim_sayisi, ort_doluluk::float8 AS ort_doluluk,
+            baskin_doluluk, baskin_trafik, son_bildirim
+       FROM durak.fn_durak_yolcu_bildirimi($1, $2)`, [durakId, dk]);
+  y.json({ durak_id: durakId, dakika: dk, hatlar: r });
+}));
+
+// Bindiği seferi değerlendir: doluluk (1-4), trafik (1-3), puan (1-5), yorum
+app.post(`${API}/trips/:sefer_id/review`, jetonGerekli(), sar(async (i, y) => {
+  const seferId = pozitifTamsayi(i.params.sefer_id);
+  const b = i.body ?? {};
+  const durakId = pozitifTamsayi(b.durak_id);
+  const doluluk = aralikta(b.doluluk, 1, 4), trafik = aralikta(b.trafik, 1, 3), puan = aralikta(b.puan, 1, 5);
+  const yorum = metinAl(b.yorum, 280);
+  if (!seferId || !durakId) return y.status(400).json({ hata: "sefer_id ve durak_id pozitif tamsayı olmalı" });
+  if (!doluluk || !trafik || !puan) return y.status(400).json({ hata: "doluluk 1-4, trafik 1-3, puan 1-5 arasında olmalı" });
+  if (yorum.hata) return y.status(400).json({ hata: yorum.hata });
+
+  const sonuc = await islem(i.kullanici.sub, async (c) => {
+    const r = await c.query(
+      `INSERT INTO durak.yolculuk_degerlendirme
+              (kullanici_id, sefer_id, durak_id, doluluk_seviyesi, trafik_seviyesi, puan, yorum)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING degerlendirme_id`,
+      [i.kullanici.sub, seferId, durakId, doluluk, trafik, puan, yorum.deger]);
+    const id = r.rows[0].degerlendirme_id;
+    return { degerlendirme_id: Number(id), ...(await kazanilanlar(c, ["yolculuk", "yolculuk_bonus"], id)) };
+  });
+  y.status(201).json(sonuc);
+}));
+
+// Hat yorumları: herkese açık (yazar maskeli); giriş yapılmışsa kendi yorumu işaretli
+app.get(`${API}/lines/:hat_kodu/reviews`, sar(async (i, y) => {
+  const sonuc = await islem(i.kullanici?.sub, async (c) => {
+    const oz = await c.query(
+      `SELECT hat_kodu, yorum_sayisi, ort_yorum_puani::float8 AS ort_yorum_puani,
+              yolculuk_sayisi, ort_yolculuk_puani::float8 AS ort_yolculuk_puani
+         FROM durak.v_hat_puan_ozeti WHERE hat_kodu = $1`, [i.params.hat_kodu]);
+    if (oz.rows.length === 0) return null;
+    const yorumlar = await c.query(
+      `SELECT yorum_id, puan, metin, yazar, olusturma, guncelleme, benim
+         FROM durak.v_hat_yorumlari WHERE hat_kodu = $1
+        ORDER BY benim DESC, guncelleme DESC LIMIT 50`, [i.params.hat_kodu]);
+    return { ozet: oz.rows[0], yorumlar: yorumlar.rows.map((r) => ({ ...r, yorum_id: Number(r.yorum_id) })) };
+  });
+  if (sonuc === null) return y.status(404).json({ hata: "Hat bulunamadı" });
+  y.json(sonuc);
+}));
+
+// Kendi hat yorumunu yaz ya da güncelle (hatta bir yorum; XP yalnızca ilk yazışta)
+app.put(`${API}/lines/:hat_kodu/reviews`, jetonGerekli(), sar(async (i, y) => {
+  const puan = aralikta(i.body?.puan, 1, 5);
+  const metin = metinAl(i.body?.metin, 500);
+  if (!puan) return y.status(400).json({ hata: "puan 1-5 arasında olmalı" });
+  if (metin.hata) return y.status(400).json({ hata: metin.hata });
+
+  const sonuc = await islem(i.kullanici.sub, async (c) => {
+    const hat = await c.query("SELECT hat_id FROM durak.hat WHERE hat_kodu = $1 AND aktif", [i.params.hat_kodu]);
+    if (hat.rows.length === 0) return null;
+    const r = await c.query(
+      `INSERT INTO durak.hat_yorum (kullanici_id, hat_id, puan, metin)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (kullanici_id, hat_id) DO UPDATE SET puan = EXCLUDED.puan, metin = EXCLUDED.metin
+       RETURNING yorum_id, (xmax = 0) AS yeni`,
+      [i.kullanici.sub, hat.rows[0].hat_id, puan, metin.deger]);
+    const { yorum_id, yeni } = r.rows[0];
+    return { yorum_id: Number(yorum_id), yeni, ...(await kazanilanlar(c, ["hat_yorum", "hat_yorum_bonus"], yorum_id)) };
+  });
+  if (sonuc === null) return y.status(404).json({ hata: "Hat bulunamadı" });
+  y.status(sonuc.yeni ? 201 : 200).json(sonuc);
+}));
+
+// Profil: XP, seviye, rozetler ve son katkılar (yalnızca kendi verisi)
+app.get(`${API}/me/profile`, jetonGerekli(), sar(async (i, y) => {
+  y.json(await islem(i.kullanici.sub, async (c) => {
+    const p = await c.query("SELECT * FROM durak.v_benim_profilim");
+    const r = await c.query("SELECT rozet_kodu, ad, aciklama, kazanildi, kazanma FROM durak.v_benim_rozetlerim ORDER BY sira");
+    const k = await c.query(
+      `SELECT tur, kayit_id, hat_kodu, durak_adi, puan, doluluk, trafik, metin, olusturma, xp
+         FROM durak.v_benim_katkilarim ORDER BY olusturma DESC LIMIT 20`);
+    return { profil: p.rows[0] ?? null, rozetler: r.rows,
+             katkilar: k.rows.map((x) => ({ ...x, kayit_id: Number(x.kayit_id) })) };
+  }));
+}));
+
 // --- Analiz (salt okunur toplu veri; kişisel veri içermez) ------------
 app.get(`${API}/analytics/weather`, sar(async (_i, y) => {
   y.json(await sorgu(
@@ -519,6 +632,7 @@ app.use((hata, istek, yanit, _sonraki) => {
     "23505": [409, "Bu kayıt zaten var"],
     "23514": [400, "Veri doğrulamadan geçmedi"],
     "22023": [400, hata.message],
+    "22001": [400, "Metin çok uzun"],
     "22P02": [400, "Geçersiz parametre biçimi"],
     "22003": [400, "Sayı izin verilen aralığın dışında"],
     "22007": [400, "Geçersiz tarih biçimi"],

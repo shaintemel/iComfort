@@ -34,6 +34,8 @@
 \i 17_gateway_okuma.sql
 \echo '>> 19 Rol parolaları (ortam değişkenlerinden)'
 \i 19_rol_parolalari.sql
+\echo '>> 21 Yolcu katkıları: değerlendirme, hat yorumu, XP ve rozetler'
+\i 21_topluluk.sql
 
 -- 13 (performans ölçümü), 14 (indeksler) ve 18 (sentetik dolgu) bilinçli
 -- olarak burada DEĞİLDİR. İndeksler kurulumla birlikte oluşturulsaydı
@@ -43,3 +45,4 @@
 \echo '>> Kurulum tamamlandı.'
 \echo '>> Testler:    psql -d icomfort -f 09_testler.sql'
 \echo '>>             psql -d icomfort -f 16_roles_test.sql'
+\echo '>>             psql -d icomfort -f 21_topluluk_test.sql'

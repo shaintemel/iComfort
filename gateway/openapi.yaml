@@ -22,6 +22,8 @@ tags:
   - name: canli
     description: İETT'den toplanan canlı araç konumları
   - name: favoriler
+  - name: topluluk
+    description: Yolculuk değerlendirmesi, hat yorumları, XP ve rozetler (21_topluluk.sql)
   - name: tahmin
   - name: analiz
   - name: yonetim
@@ -495,6 +497,131 @@ paths:
           description: Ne gRPC servisine ne veritabanına ulaşılabiliyor
           content: { application/json: { schema: { $ref: '#/components/schemas/Hata' }, example: { hata: Veritabanına ulaşılamıyor } } }
 
+  /stops/{durak_id}/reports:
+    get:
+      tags: [topluluk]
+      summary: Durakta son N dakikanın yolcu bildirimleri (yalnızca toplu sayılar)
+      security: []
+      parameters:
+        - { name: durak_id, in: path, required: true, schema: { type: integer } }
+        - { name: dk, in: query, schema: { type: integer, minimum: 5, maximum: 240, default: 30 } }
+      responses:
+        '200':
+          description: Hat bazında bildirim özeti
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  durak_id: { type: integer }
+                  dakika:   { type: integer }
+                  hatlar:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        hat_kodu:        { type: string }
+                        bildirim_sayisi: { type: integer }
+                        ort_doluluk:     { type: number, description: "1 Boş – 4 Çok kalabalık ortalaması" }
+                        baskin_doluluk:  { $ref: '#/components/schemas/Seviye' }
+                        baskin_trafik:   { type: string, enum: [Akıcı, Yoğun, Çok yoğun] }
+                        son_bildirim:    { type: string, format: date-time }
+        '400': { description: Geçersiz durak_id ya da dk }
+
+  /trips/{sefer_id}/review:
+    post:
+      tags: [topluluk]
+      summary: Bindiği seferi değerlendir (doluluk, trafik, puan, yorum); XP ve rozet kazandırır
+      description: >
+        Sefer durağa en fazla 10 dakika sonra gelecek ya da son 24 saatte gelmiş olmalı ve durak
+        seferin güzergâhında bulunmalı. Bir sefer bir kez değerlendirilir. +10 XP, günün ilk katkısıysa +5.
+      parameters:
+        - { name: sefer_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durak_id, doluluk, trafik, puan]
+              properties:
+                durak_id: { type: integer, description: Bindiği durak }
+                doluluk:  { type: integer, minimum: 1, maximum: 4, description: "1 Boş, 2 Rahat, 3 Kalabalık, 4 Çok kalabalık" }
+                trafik:   { type: integer, minimum: 1, maximum: 3, description: "1 Akıcı, 2 Yoğun, 3 Çok yoğun" }
+                puan:     { type: integer, minimum: 1, maximum: 5 }
+                yorum:    { type: string, maxLength: 280 }
+      responses:
+        '201': { description: Kaydedildi, content: { application/json: { schema: { $ref: '#/components/schemas/Kazanim' } } } }
+        '400': { description: Geçersiz alan, sefer henüz gelmedi ya da durak güzergâhta değil }
+        '401': { description: Jeton gerekli }
+        '409': { description: Bu sefer zaten değerlendirildi }
+
+  /lines/{hat_kodu}/reviews:
+    get:
+      tags: [topluluk]
+      summary: Hat yorumları (yazar maskeli) ve puan özeti
+      security: []
+      parameters:
+        - { name: hat_kodu, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Özet ve en fazla 50 yorum; giriş yapılmışsa kendi yorumu ilk sırada ve benim=true
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ozet:
+                    type: object
+                    properties:
+                      hat_kodu:           { type: string }
+                      yorum_sayisi:       { type: integer }
+                      ort_yorum_puani:    { type: number, nullable: true }
+                      yolculuk_sayisi:    { type: integer }
+                      ort_yolculuk_puani: { type: number, nullable: true }
+                  yorumlar:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        yorum_id:   { type: integer }
+                        puan:       { type: integer }
+                        metin:      { type: string, nullable: true }
+                        yazar:      { type: string, example: "A*** D****" }
+                        olusturma:  { type: string, format: date-time }
+                        guncelleme: { type: string, format: date-time }
+                        benim:      { type: boolean }
+        '404': { description: Hat bulunamadı }
+    put:
+      tags: [topluluk]
+      summary: Kendi hat yorumunu yaz ya da güncelle (hatta bir yorum; XP yalnızca ilk yazışta, +5)
+      parameters:
+        - { name: hat_kodu, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [puan]
+              properties:
+                puan:  { type: integer, minimum: 1, maximum: 5 }
+                metin: { type: string, maxLength: 500 }
+      responses:
+        '201': { description: İlk yorum yazıldı, content: { application/json: { schema: { $ref: '#/components/schemas/Kazanim' } } } }
+        '200': { description: Yorum güncellendi (XP verilmez) }
+        '400': { description: Geçersiz puan ya da metin }
+        '401': { description: Jeton gerekli }
+        '404': { description: Hat bulunamadı }
+
+  /me/profile:
+    get:
+      tags: [topluluk]
+      summary: Oturumdaki kullanıcının XP'si, seviyesi, rozetleri ve son 20 katkısı
+      responses:
+        '200': { description: Profil }
+        '401': { description: Jeton gerekli }
+
   /favorites:
     get:
       tags: [favoriler]
@@ -645,6 +772,18 @@ components:
     Seviye:
       type: string
       enum: [Bilinmiyor, Boş, Rahat, Kalabalık, Çok Kalabalık]
+
+    Kazanim:
+      type: object
+      description: Katkıdan sonra veritabanı tetikleyicilerinin verdiği XP ve rozetler
+      properties:
+        kazanilan_xp:  { type: integer, example: 15 }
+        yeni_rozetler:
+          type: array
+          items: { type: object, properties: { rozet_kodu: { type: string }, ad: { type: string }, aciklama: { type: string } } }
+        profil:
+          type: object
+          properties: { toplam_xp: { type: integer }, seviye: { type: integer }, seviye_ici_xp: { type: integer } }
 
 security:
   - bearerAuth: []

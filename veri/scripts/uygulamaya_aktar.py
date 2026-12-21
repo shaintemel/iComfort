@@ -44,7 +44,8 @@ VARSAYILAN_UYG_DB = next((d for d in (os.path.abspath(os.path.join(KOK, "..", ".
 UYG_DOSYALAR = ["01_sema.sql", "02_performans.sql", "03_fonksiyonlar.sql", "04_viewler.sql",
                 "05_prosedurler.sql", "06_tetikleyiciler.sql", "07_guvenlik.sql"]
 UYG_DOSYALAR_SONRA = ["functions.sql", "views.sql", "15_roles.sql", "10_canli_konum.sql",
-                      "11_konum_prosedurler.sql", "12_konum_yetki.sql", "17_gateway_okuma.sql"]
+                      "11_konum_prosedurler.sql", "12_konum_yetki.sql", "17_gateway_okuma.sql",
+                      "21_topluluk.sql"]
 # db/19_rol_parolalari.sql psql'e özgü (\getenv) olduğu için burada çalıştırılamaz; aynı işi
 # rol_parolalari() aynı ortam değişkenleriyle yapar.
 ROL_PAROLA_ORTAM = [("db_admin", "ICOMFORT_PAROLA_ADMIN"), ("operator_kullanici", "ICOMFORT_PAROLA_OPERATOR"),
