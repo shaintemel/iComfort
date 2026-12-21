@@ -242,6 +242,22 @@ th{font-size:13px;color:var(--muted);font-weight:600}
 
 /* Rota sonuç bloğu ve adım adım yol tarifi */
 .rbloku{border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--soft);display:grid;gap:8px}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.skip{position:absolute;left:8px;top:-60px;z-index:9000;padding:10px 14px;background:var(--ink);color:var(--bg);font-weight:700;border-radius:8px;text-decoration:none}
+.skip:focus{top:8px}
+.karsilastir{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.karsilastir li{display:flex}
+.karsi{flex:1;display:grid;gap:2px;text-align:left;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit}
+.karsi:hover,.karsi:focus-visible{border-color:var(--ink)}
+.karsi small{color:var(--muted);font-weight:700}.karsi strong{font-size:15px}.karsi em{font-style:normal;font-size:14px}
+.saat-oneri{display:block;margin-top:6px;padding:6px 8px;border-left:4px solid #d9a900;background:var(--soft);font-size:13px}
+.hava-grafik{display:block}.hava-grafik .hbar{grid-template-columns:9em minmax(0,1fr) 5.5em;font-size:13px;margin:4px 0}
+.model-baslik{margin:12px 0 2px;font-size:14px}.model-baslik small{color:var(--muted)}
+.siralama{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+.siralama li{display:grid;grid-template-columns:2em 1fr auto;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;background:var(--soft)}
+.siralama li.benim{outline:2px solid #d9a900;font-weight:700}.siralama em{font-style:normal}
+.ses-ayar{margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--soft)}
+.ses-ayar summary{cursor:pointer;font-weight:700}.ses-ayar label{display:grid;gap:4px;margin:8px 0;font-size:14px}.ses-ayar select{max-width:100%}
 .rbloku h3{margin:0;font-size:18px}.rbloku .note{margin:0;color:var(--muted);font-size:13px}
 .rkart-ana{grid-template-columns:auto minmax(0,1fr) auto}
 .rk-top{text-align:right;line-height:1}.rk-top b{font-size:24px}.rk-top small{display:block;color:var(--muted);font-size:12px}

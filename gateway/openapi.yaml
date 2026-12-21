@@ -622,6 +622,20 @@ paths:
         '200': { description: Profil }
         '401': { description: Jeton gerekli }
 
+  /leaderboard:
+    get:
+      tags: [topluluk]
+      summary: Son 7 günün XP sıralaması (ilk 10; adlar maskeli, kimlik dönmez)
+      responses:
+        '200': { description: "Sıralama; benim alanı oturumdaki kullanıcıyı işaretler" }
+
+  /analytics/report-vs-forecast:
+    get:
+      tags: [analiz]
+      summary: Yolcu bildirimi ile tahmin uyumu (hat bazında toplu sayılar)
+      responses:
+        '200': { description: "Hat başına bildirim sayısı, uyumlu sayısı ve uyum yüzdesi" }
+
   /favorites:
     get:
       tags: [favoriler]
