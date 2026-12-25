@@ -9,7 +9,7 @@
 ```powershell
 cd services\iett-collector
 npm install
-copy .env.example .env      # PGPASSWORD satırını doldurun
+copy .env.example .env      # PGPASSWORD = db_admin parolası (ICOMFORT_PAROLA_ADMIN)
 ```
 
 ## Çalıştırma

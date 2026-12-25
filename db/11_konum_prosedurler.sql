@@ -96,8 +96,8 @@ $$;
 
 -- ---------------------------------------------------------------------
 --  P2) Arşivleme: eski aylık bölümleri ayırıp arsiv şemasına taşır.
---      DELETE yerine DETACH PARTITION kullanılır: satır sayısından
---      bağımsız, WAL üretmez, tabloyu kilitlemez.
+--      DELETE yerine DETACH PARTITION kullanılır: satır başına
+--      silme ve WAL maliyeti yoktur, tablo yalnızca kısa süre kilitlenir.
 --
 --      NOT: Bu prosedürde bilerek SET search_path yoktur. SET yan tümcesi
 --      olan prosedürler atomik bağlamda çalışır ve COMMIT yapamaz; burada

@@ -1,6 +1,8 @@
 // SOAP servisi — SOA mimarisinin dışarıya açılan ikinci protokolü.
 // İş mantığı burada DEĞİL: Gateway ile aynı veritabanı fonksiyonlarını
 // çağırır. Tek kaynak veritabanı; iki protokol onu iki sözleşmeyle sunar.
+// Bağlantı bilgileri (PGHOST, PGUSER, PGPASSWORD...) bu servisin klasöründeki .env dosyasından.
+require("dotenv").config({ path: __dirname + "/../.env", quiet: true });
 const soap = require("soap");
 const http = require("http");
 const fs   = require("fs");

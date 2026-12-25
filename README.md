@@ -110,6 +110,7 @@ Veritabanı rollerinin parolaları depoda tutulmaz; kurulum sırasında ortam de
 # 1) Veritabanı. Parolaları kendiniz belirleyin; aynılarını aşağıdaki .env dosyalarına yazacaksınız.
 $env:ICOMFORT_PAROLA_GATEWAY = "kendi-parolaniz"   # gateway_app (gateway)
 $env:ICOMFORT_PAROLA_ML      = "baska-bir-parola"  # ml_servis (gRPC sunucusu)
+$env:ICOMFORT_PAROLA_ADMIN   = "ucuncu-bir-parola" # db_admin (İETT toplayıcısı)
 createdb -U postgres icomfort
 cd db
 psql -U postgres -d icomfort -f kurulum.sql
@@ -133,6 +134,14 @@ Var olan bir veritabanında parola değiştirmek için ortam değişkenini verip
 Arayüz `http://localhost:8080`, API sözleşmesi `http://localhost:8080/docs` adresindedir. `JWT_SECRET` tanımlı değilse ya da 32 karakterden kısaysa gateway başlamaz (kodda yedek anahtar yoktur). Gateway'e ulaşılamazsa arayüz otomatik olarak **demo moduna** geçer ve örnek veriyle çalışır.
 
 Gateway çalışırken tüm uçları ve hata durumlarını tek komutla denemek için: `node test/uclar.js` (gateway klasöründe).
+
+Diğer servisler ayrı pencerelerde, her biri kendi `.env` dosyasıyla başlatılır (ayrıntı klasörlerdeki README'lerde):
+
+| Servis | Klasör | Başlatma | `.env` içindeki rol ve parola |
+|---|---|---|---|
+| SOAP durak servisi | `services/soap-api` | `npm start` (port 8081) | `gateway_app`, `ICOMFORT_PAROLA_GATEWAY` |
+| gRPC tahmin servisi | `services/grpc-server` | `npm start` (port 50051) | `ml_servis`, `ICOMFORT_PAROLA_ML` |
+| İETT toplayıcısı | `services/iett-collector` | `baslat.bat` | `db_admin`, `ICOMFORT_PAROLA_ADMIN` |
 
 ### Yolcu katkıları: değerlendirme, hat yorumu, XP ve rozetler
 
@@ -341,9 +350,12 @@ erDiagram
 
 | Strateji | Nerede | Neden |
 |---|---|---|
-| Aylık RANGE partition | `yolcu_sayim` | Zaman serisi büyüdükçe sorgu yalnızca ilgili ayı tarar (partition pruning). |
+| Aylık RANGE partition | `yolcu_sayim`, `arac_konum` | Zaman serisi büyüdükçe sorgu yalnızca ilgili ayı tarar (partition pruning). |
 | BRIN indeks | `yolcu_sayim.olcum_zamani` | Sıralı eklenen zaman verisi için çok küçük ve hızlı indeks. |
 | Bileşik + kısmi + kapsayan indeks | `sefer (hat_id, yon, planlanan_kalkis) INCLUDE (...) WHERE durum <> 'iptal'` | Yaklaşan sefer sorgusu tabloya hiç gitmeden, index-only scan ile çalışır. |
+| Bileşik indeks | `arac_konum (hat_kodu, olcum_zamani DESC)` | "Bu hattın son 10 dakikası" sorgusu: 115,8 ms'den 1,3 ms'ye. |
+| Kısmi indeks | `arac_konum (yakin_durak_kodu, olcum_zamani DESC) WHERE yakin_durak_kodu IS NOT NULL` | Durak yakını sorgusu: 430,0 ms'den 1,4 ms'ye. |
+| BRIN indeks | `arac_konum (olcum_zamani)` | Günlük sayım ve hat özeti: 94,3 ms'den 4,6 ms'ye ve 200,1 ms'den 8,4 ms'ye. |
 | GIN trigram indeks | `durak.durak_adi` | `ILIKE '%köy%'` gibi "içerir" aramaları indeks kullanır. |
 | GiST indeks | EXCLUDE kısıtı | Araç-zaman çakışma kontrolü. |
 | Materialized view | `mv_durak_saatlik_doluluk` | Ağır toplama sorgusu bir kez hesaplanır. Testte 0,4 ms'ye karşı 29 ms ölçüldü. |
@@ -351,11 +363,13 @@ erDiagram
 
 Planların kanıtı (`EXPLAIN`) `09_test_ciktisi.txt` dosyasının F bölümündedir.
 
+`arac_konum` süreleri 1.029.296 satırla (29.296 gerçek İETT kaydı, 1.000.000 sentetik) `EXPLAIN (ANALYZE, BUFFERS)` ile ölçüldü: [`docs/performans.md`](docs/performans.md). Bu üç indeks, "önce" ölçümü alınabilsin diye kuruluma dahil değildir; `db/14_konum_indeksler.sql` ile eklenir.
+
 ### View, stored procedure ve fonksiyonlar
 
 | İster | Karşılık |
 |---|---|
-| **En az 2 stored procedure** (5 adet) | `sp_sefer_planla`: belirli aralıkla toplu sefer üretir, araç çakışmasını yakalar. <br> `sp_yolcu_sayim_kaydet`: sayımı doğrular, araç yükünü hesaplar, sefer durumunu ilerletir (satır kilidiyle). <br> `sp_tahminleri_kaydet`: ML servisinden gelen JSON tahminleri toplu olarak upsert eder. <br> `sp_istatistik_yenile`: materialized view'ı eşzamanlı yeniler, eski tahminleri temizler. <br> `sp_partition_olustur`: aylık bölüm oluşturur. |
+| **En az 2 stored procedure** (8 adet) | `sp_sefer_planla`: belirli aralıkla toplu sefer üretir, araç çakışmasını yakalar. <br> `sp_yolcu_sayim_kaydet`: sayımı doğrular, araç yükünü hesaplar, sefer durumunu ilerletir (satır kilidiyle). <br> `sp_tahminleri_kaydet`: ML servisinden gelen JSON tahminleri toplu olarak upsert eder. <br> `sp_istatistik_yenile`: materialized view'ı eşzamanlı yeniler, eski tahminleri temizler. <br> `sp_partition_olustur`: aylık bölüm oluşturur. <br> `sp_konum_toplu_yaz`: İETT'den gelen bir hattın araç konumlarını tek çağrıda doğrular, tekrarları atlar, yazar ve loglar. <br> `sp_konum_arsivle`: eski ayların konum bölümlerini `DETACH PARTITION` ile arşiv şemasına taşır, her bölümü ayrı `COMMIT` eder. <br> `sp_konum_partition_olustur`: `arac_konum` için aylık bölüm açar. |
 | **En az 5 view** (9 adet) | `v_hat_guzergah`, `v_yaklasan_seferler`, `v_durak_yogunluk_ozeti`, `v_hava_doluluk_etkisi`, `v_arac_kullanim_ozeti`, `v_hat_gunluk_performans`, `v_kullanici_maskeli`, `v_benim_favorilerim`, `mv_durak_saatlik_doluluk` (materialized) |
 | **En az 2 kullanıcı tanımlı fonksiyon** (9 adet) | `fn_alternatif_seferler` (tablo döndürür, önerinin kalbi), `fn_tahmini_doluluk` (model tahmini yoksa geçmiş ortalama × hava katsayısı), `fn_yakin_duraklar`, `fn_mesafe_km`, `fn_doluluk_seviyesi`, `fn_maske_eposta`, `fn_maske_telefon`, `fn_maske_ad`, `fn_kullanici_kaydet` / `fn_kullanici_dogrula` |
 
@@ -413,7 +427,7 @@ Görevlendirme belgesindeki rol adlarının karşılıkları: `uygulama_rolu` �
 
 Yetkilendirmenin testi: `psql -d icomfort -f 16_roles_test.sql`
 
-> **Not:** `07_guvenlik.sql` içindeki şifreler örnek değerlerdir. Gerçek kullanımda mutlaka değiştirin.
+> **Not:** Veritabanı rollerinin parolaları depoda yoktur; kurulumda ortam değişkenlerinden atanır (`19_rol_parolalari.sql`).
 
 ---
 
@@ -421,19 +435,35 @@ Yetkilendirmenin testi: `psql -d icomfort -f 16_roles_test.sql`
 
 | Yöntem | Yol | Kimlik | Açıklama |
 |---|---|---|---|
-| GET | `/api/saglik` | | Sağlık kontrolü |
-| POST | `/api/auth/kayit` | | Kayıt |
-| POST | `/api/auth/giris` | | Giriş, JWT döner |
-| GET | `/api/duraklar?q=` | | Durak listesi ve arama |
-| GET | `/api/duraklar/yakin?lat=&lon=&r=` | | Yakın duraklar |
-| GET | `/api/hatlar` | | Hatlar ve güzergâhlar |
-| GET | `/api/duraklar/:id/alternatifler?hat=&pencere=` | İsteğe bağlı | Doluluk tahminli seferler ve öneri |
-| GET | `/api/duraklar/:id/profil?hat=&gun=` | | Saatlik doluluk profili |
-| GET | `/api/duraklar/:id/hava` | | Durağın ilçesindeki güncel hava |
-| GET / POST / DELETE | `/api/favoriler` | Zorunlu | Favoriler (RLS ile izole) |
-| GET | `/api/analiz/hava` | | Hava–doluluk analizi |
-| GET | `/api/analiz/hat-performans?gun=` | | Hat performansı |
-| GET | `/api/yonetim/kullanicilar` | Operatör / yönetici | Maskeli kullanıcı listesi |
+| GET | `/api/v1/health` |  | Servis ve bağımlılık durumu |
+| POST | `/api/v1/auth/register` |  | Yeni kullanıcı kaydı |
+| POST | `/api/v1/auth/login` |  | Oturum aç, JWT al |
+| GET | `/api/v1/stops` |  | Konuma yakın duraklar ya da tüm duraklar |
+| GET | `/api/v1/stops/{durak_id}/arrivals` |  | Durağa yaklaşan seferler ve tahmini doluluk |
+| GET | `/api/v1/stops/{durak_id}/profile` |  | Durağın saatlik ortalama doluluk profili |
+| GET | `/api/v1/stops/{durak_id}/weather` |  | Durağın ilçesindeki güncel hava |
+| GET | `/api/v1/lines` |  | Hat listesi |
+| GET | `/api/v1/lines/{hat_kodu}/route` |  | Hattın sıralı durak listesi (harita çizimi) |
+| GET | `/api/v1/lines/{hat_kodu}/alternatives` |  | Alternatif sefer önerisi — projenin ana özelliği |
+| GET | `/api/v1/live/vehicles` |  | İETT'den toplanan son araç konumları |
+| GET | `/api/v1/favorites` | JWT | Oturumdaki kullanıcının favorileri |
+| POST | `/api/v1/favorites` | JWT | Favori ekle |
+| DELETE | `/api/v1/favorites/{favori_id}` | JWT | Favori sil |
+| GET | `/api/v1/stops/{durak_id}/reports` |  | Durakta son N dakikanın yolcu bildirimleri (yalnızca toplu sayılar) |
+| POST | `/api/v1/trips/{sefer_id}/review` | JWT | Bindiği seferi değerlendir (doluluk, trafik, puan, yorum); XP ve rozet kazandırır |
+| GET | `/api/v1/lines/{hat_kodu}/reviews` |  | Hat yorumları (yazar maskeli) ve puan özeti |
+| PUT | `/api/v1/lines/{hat_kodu}/reviews` | JWT | Kendi hat yorumunu yaz ya da güncelle (hatta bir yorum; XP yalnızca ilk yazışta, +5) |
+| GET | `/api/v1/me/profile` | JWT | Oturumdaki kullanıcının XP'si, seviyesi, rozetleri ve son 20 katkısı |
+| GET | `/api/v1/leaderboard` |  | Son 7 günün XP sıralaması (ilk 10; adlar maskeli, kimlik dönmez) |
+| GET | `/api/v1/analytics/report-vs-forecast` |  | Yolcu bildirimi ile tahmin uyumu (hat bazında toplu sayılar) |
+| GET | `/api/v1/analytics/weather` |  | Hava kategorisine göre ortalama doluluk etkisi |
+| GET | `/api/v1/analytics/line-performance` |  | Hat bazında günlük performans |
+| GET | `/api/v1/admin/users` | Operatör / yönetici | Kullanıcı listesi (e-posta, telefon, ad MASKELİ) |
+| POST | `/api/v1/predict` |  | gRPC doluluk tahmin servisine vekil |
+| GET | `/api/v1/recommend` |  | Doluluk eşiğinin altındaki ilk seferi öner (gRPC, yoksa veritabanı) |
+| GET | `/api/v1/routes` |  | İki durak arası rota (önce doğrudan, yoksa tek aktarmalı) |
+
+Ayrıntılı sözleşme ve deneme ekranı: `gateway/openapi.yaml`, çalışan gateway'de `/docs`.
 
 ## Örnek hesaplar
 
