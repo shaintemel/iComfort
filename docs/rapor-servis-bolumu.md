@@ -159,8 +159,9 @@ koordinatlar ve eksik alanlar elenir, aynı araç için aynı zaman damgası iki
 toplayıcı satır satır INSERT göndermez.
 
 **`sp_konum_arsivle(ay_saklama)`.** Belirtilen aydan eski bölümleri `DETACH PARTITION` ile
-ayırıp `arsiv` şemasına taşır. Satır satır silmeye göre maliyeti satır sayısından bağımsızdır,
-WAL üretmez ve tabloyu uzun süre kilitlemez. Her bölüm kendi işleminde taşınır (`COMMIT`);
+ayırıp `arsiv` şemasına taşır. Böylece satır satır silmenin getirdiği
+maliyet ve satır başına WAL kaydı oluşmaz; ayırma sırasında tablo yalnızca kısa süre kilitlenir.
+Taşınan satır sayısını loglamak için bölüm bir kez sayılır. Her bölüm kendi işleminde taşınır (`COMMIT`);
 bu yüzden FUNCTION değil PROCEDURE'dür. Uygulamada öğrenilen bir kısıt: `SET search_path` yan
 tümcesi taşıyan bir prosedür atomik bağlamda çalışır ve `COMMIT` yapamaz (`invalid transaction
 termination`). Prosedür bu yüzden bilinçli olarak SET yan tümcesi olmadan, tam nitelikli nesne

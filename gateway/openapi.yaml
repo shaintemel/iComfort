@@ -342,6 +342,7 @@ paths:
 
   /routes:
     get:
+      security: []
       tags: [hatlar]
       summary: İki durak arası rota (önce doğrudan, yoksa tek aktarmalı)
       description: >
@@ -409,6 +410,7 @@ paths:
 
   /predict:
     post:
+      security: []
       tags: [tahmin]
       summary: gRPC doluluk tahmin servisine vekil
       description: >

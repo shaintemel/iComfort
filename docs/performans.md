@@ -72,8 +72,9 @@ Etkisi Q3'te doğrudan görülür: plan `Subplans Removed: 3` satırını basar,
 yani dört bölümden üçü sorgu çalışmadan plandan atılır.
 
 Bölümleme ayrıca arşivlemeyi ucuzlatır: `sp_konum_arsivle` eski ayları
-satır satır silmek yerine `DETACH PARTITION` ile ayırır — maliyeti satır
-sayısından bağımsızdır, WAL üretmez, tabloyu kilitlemez.
+satır satır silmek yerine `DETACH PARTITION` ile ayırır. Böylece satır başına
+silme ve WAL kaydı maliyeti oluşmaz. Ayırma işlemi tabloyu kısa süre kilitler;
+prosedür taşınan satır sayısını loglamak için bölümü bir kez de sayar.
 
 ### 3.2 Bileşik indeks — `ix_konum_hat_zaman (hat_kodu, olcum_zamani DESC)`
 
