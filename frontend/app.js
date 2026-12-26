@@ -22,7 +22,7 @@ const API_TABAN = (() => {
   let kayitli = null; try { kayitli = localStorage.getItem('icomfort_api'); } catch {}
   if (window.ICOMFORT_API) return window.ICOMFORT_API;
   if (kayitli) return kayitli;
-  if (location.port === '8080') return '/api/v1';
+  if (location.port === '8080' || location.protocol === 'https:') return '/api/v1';
   return 'http://localhost:8080/api/v1';
 })();
 const DEMO_ZORLA = URL_P.has('demo');
