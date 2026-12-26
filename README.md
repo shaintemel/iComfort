@@ -256,7 +256,18 @@ erDiagram
     HAT |o--o{ FAVORI : ""
     KULLANICI |o--o{ SORGU_GECMISI : "sorgular"
     DURAK ||--o{ SORGU_GECMISI : ""
+    HAT |o--o{ SORGU_GECMISI : ""
     SEFER |o--o{ SORGU_GECMISI : "önerilir"
+    ARAC |o--o{ ARAC_DIS_ESLESME : "eşlenir"
+    ARAC |o--o{ ARAC_KONUM : "konum bildirir"
+    KULLANICI ||--o{ YOLCULUK_DEGERLENDIRME : "değerlendirir"
+    SEFER ||--o{ YOLCULUK_DEGERLENDIRME : "değerlendirilir"
+    DURAK ||--o{ YOLCULUK_DEGERLENDIRME : "binilen durak"
+    KULLANICI ||--o{ HAT_YORUM : "yorumlar"
+    HAT ||--o{ HAT_YORUM : "yorumlanır"
+    KULLANICI ||--o{ KULLANICI_ROZET : "kazanır"
+    ROZET ||--o{ KULLANICI_ROZET : "verilir"
+    KULLANICI ||--o{ XP_HAREKET : "XP kazanır"
 
     ILCE { smallint ilce_id PK
            varchar ilce_adi UK }
@@ -322,9 +333,73 @@ erDiagram
                     int durak_id FK
                     int hat_id FK
                     bigint onerilen_sefer_id FK }
+    DENETIM_LOG { bigint log_id PK
+                  text tablo_adi
+                  varchar islem
+                  text kayit_id
+                  jsonb eski_deger
+                  jsonb yeni_deger
+                  text db_kullanici
+                  int uyg_kullanici
+                  timestamptz zaman }
+    ARAC_DIS_ESLESME { varchar kapino PK
+                       varchar plaka
+                       int arac_id FK
+                       timestamptz guncelleme }
+    ARAC_KONUM { bigint konum_id PK
+                 timestamptz olcum_zamani PK
+                 varchar kapino UK
+                 int arac_id FK
+                 numeric enlem
+                 numeric boylam
+                 varchar hat_kodu
+                 varchar yakin_durak_kodu }
+    TOPLAMA_LOG { bigint log_id PK
+                  varchar kaynak
+                  varchar hat_kodu
+                  int gelen
+                  int eklenen
+                  int gecersiz
+                  int sure_ms
+                  text hata
+                  timestamptz calisma_zamani }
+    YOLCULUK_DEGERLENDIRME { bigint degerlendirme_id PK
+                             int kullanici_id FK
+                             bigint sefer_id FK
+                             int durak_id FK
+                             smallint doluluk_seviyesi
+                             smallint trafik_seviyesi
+                             smallint puan
+                             varchar yorum
+                             timestamptz olusturma }
+    HAT_YORUM { bigint yorum_id PK
+                int kullanici_id FK
+                int hat_id FK
+                smallint puan
+                varchar metin
+                timestamptz olusturma
+                timestamptz guncelleme }
+    ROZET { varchar rozet_kodu PK
+            varchar ad
+            varchar aciklama
+            smallint sira }
+    KULLANICI_ROZET { int kullanici_id PK
+                      varchar rozet_kodu PK
+                      timestamptz kazanma }
+    XP_HAREKET { bigint hareket_id PK
+                 int kullanici_id FK
+                 varchar kaynak
+                 bigint kaynak_id
+                 smallint xp
+                 timestamptz olusturma }
 ```
 
-`denetim_log` tablosu tetikleyicilerle doldurulan bağımsız bir denetim kaydıdır ve diyagramda gösterilmemiştir.
+Diyagram şemadaki 22 tablonun hepsini gösterir: çekirdek şema (`01_sema.sql`, 14 tablo), canlı konum katmanı (`10_canli_konum.sql`: `arac_dis_eslesme`, `arac_konum`, `toplama_log`) ve yolcu katkıları (`21_topluluk.sql`: `yolculuk_degerlendirme`, `hat_yorum`, `rozet`, `kullanici_rozet`, `xp_hareket`). Varsayılan bölüm tabloları `yolcu_sayim_varsayilan` ve `arac_konum_varsayilan` ayrı varlık sayılmaz; üst tablolarının parçasıdır.
+
+Okları olmayan bağlar bilinçli olarak yabancı anahtar değildir:
+- `denetim_log` ve `toplama_log` bağımsız denetim kayıtlarıdır. `denetim_log` tetikleyicilerle her tablodan beslenir, hangi kayda ait olduğu `tablo_adi` + `kayit_id` ile tutulur.
+- `arac_konum.hat_kodu`, `arac_konum.yakin_durak_kodu` ve `toplama_log.hat_kodu` İETT'den geldiği gibi metin olarak saklanır. Filoda henüz olmayan bir hat ya da durak geldiğinde toplayıcının durmaması için yabancı anahtar konmamıştır.
+- `xp_hareket.kaynak_id`, `kaynak` sütununa göre `yolculuk_degerlendirme` ya da `hat_yorum` kaydını gösterir. Tek sütun iki tabloyu gösterdiği için yabancı anahtar yerine tetikleyici (`fn_topluluk_odul`) tutarlılığı sağlar.
 
 ### Normalizasyon (3NF)
 - **Türetilmiş veri saklanmaz.** Doluluk oranı `yolcu_sayim` tablosunda tutulmaz; `aractaki_yolcu / arac.toplam_kapasite` formülüyle hesaplanır. Kapasite değişirse tüm geçmiş oranlar tutarlı kalır.
@@ -340,7 +415,7 @@ erDiagram
 
 | İster | Karşılık | Dosya |
 |---|---|---|
-| En az 6 varlık | 14 tablo | `01_sema.sql` |
+| En az 6 varlık | 22 tablo (14'ü çekirdek şemada) | `01_sema.sql`, `10_canli_konum.sql`, `21_topluluk.sql` |
 | Normalizasyon içeren ER modeli | 3NF, yukarıdaki diyagram | `01_sema.sql` |
 | Anahtar ve veri bütünlüğü stratejisi | Her tabloda `GENERATED ALWAYS AS IDENTITY` birincil anahtar; doğal anahtarlarda (`durak_kodu`, `plaka`, `hat_kodu`) UNIQUE; ilişkilerde bilinçli seçilmiş `CASCADE` / `RESTRICT` / `SET NULL` kuralları; denetim tetikleyicileri | `01_sema.sql`, `06_tetikleyiciler.sql` |
 | En az 3 türde 5+ kısıt | **7 tür:** PRIMARY KEY, FOREIGN KEY, UNIQUE (ayrıca `NULLS NOT DISTINCT`), CHECK (sütun ve tablo seviyesi), NOT NULL, DOMAIN (`d_eposta`, `d_telefon`, `d_oran`), EXCLUDE (aynı araç çakışan iki seferde olamaz) | `01_sema.sql` |
