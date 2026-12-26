@@ -39,16 +39,16 @@ Arayüzde sesli okuma, mikrofonla varış söyleme, klavyeyle kullanım ve yazı
 
 ## Mimari
 
-```
-6  Sunum Katmanı        frontend/                 Vue 3 + Leaflet harita
-5  Entegrasyon          gateway/                  API Gateway: REST/JSON + JWT, gRPC istemcisi, Swagger (/docs)
-4  Orkestrasyon         backend/                  Sefer, hava durumu ve tahmin akışı
-3  Dışa Açılan Servis   services/soap-api/        SOAP/WSDL durak servisi (port 8081)
-                        services/grpc-server/     gRPC doluluk tahmin servisi (port 50051)
-2  Servis Bileşenleri   services/iett-collector/  İETT SOAP istemcisi: canlı araç konumu toplayıcı
-                        (planlanan)               Veri temizleme ve ML modeli
-1  Veri / Operasyonel   db/                       PostgreSQL
-```
+| Katman | Ad | iComfort'taki karşılığı | Klasör |
+|---|---|---|---|
+| 6 | İşletme alanı | Toplu taşıma: yolculuk önerisi ve veri toplama | |
+| 5 | İş prosesleri | Doluluk tahmini, doğrudan ve aktarmalı rota seçimi, sefer önerisi, canlı konum toplama | |
+| 4 | İş hizmetleri | gRPC `PredictOccupancy` ve `RecommendTrip`, SOAP durak servisi, rota fonksiyonları, JWT ile giriş, favoriler | `proto/`, `services/soap-api/`, `services/grpc-server/`, `db/` |
+| 3 | Altyapı hizmetleri | PostgreSQL, Node.js/Express, gRPC/protobuf, SOAP/WSDL, JWT, Vue 3, Leaflet | |
+| 2 | Bileşen gerçekleme | View, fonksiyon ve prosedürler; API Gateway; gRPC ve SOAP sunucuları; tahmin modeli; arayüz; toplayıcılar | `db/`, `gateway/`, `services/`, `ml/`, `frontend/` |
+| 1 | Operasyonel sistemler | PostgreSQL, İETT web servisleri, Open-Meteo, İBB açık veri (GTFS ve yolcu verisi) | |
+
+Ayrıntı: [`docs/6-katman-mimari.md`](docs/6-katman-mimari.md).
 
 İş kuralları veritabanında (view, fonksiyon, prosedür) tutulur. API yalnızca kimlik doğrular, parametreleri kontrol eder ve isteği veritabanına iletir.
 
