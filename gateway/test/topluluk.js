@@ -72,6 +72,16 @@ async function dene(ad, beklenen, yontem, yol, { govde, jeton } = {}) {
   const liste = await dene("Hat yorumları, kendi yorumu", 200, "GET", `/lines/${encodeURIComponent(hat)}/reviews`, { jeton });
   if (liste && !liste.yorumlar?.[0]?.benim) sonuclar.push({ tamam: false, ad: "Kendi yorumu ilk sırada ve işaretli olmalı", istek: "-", beklenen: true, durum: false, ozet: "" });
   if (liste?.yorumlar?.some((x) => x.yazar === "Topluluk Test")) sonuclar.push({ tamam: false, ad: "Yazar maskesiz", istek: "-", beklenen: "maskeli", durum: "açık", ozet: "" });
+  await dene("Durak yorumları", 200, "GET", "/stops/1/reviews");
+  await dene("Durak yorumları, olmayan durak", 404, "GET", "/stops/999999/reviews");
+  await dene("Durak yorumu, jetonsuz", 401, "PUT", "/stops/1/reviews", { govde: { puan: 4 } });
+  await dene("Durak yorumu, puan 6", 400, "PUT", "/stops/1/reviews", { jeton, govde: { puan: 6 } });
+  await dene("Durak yorumu, olmayan durak", 404, "PUT", "/stops/999999/reviews", { jeton, govde: { puan: 4 } });
+  await dene("Durak yorumu, ilk", 201, "PUT", "/stops/1/reviews", { jeton, govde: { puan: 4, metin: "Test durak yorumu" } });
+  await dene("Durak yorumu, güncelleme", 200, "PUT", "/stops/1/reviews", { jeton, govde: { puan: 2 } });
+  const dl = await dene("Durak yorumları, kendi yorumu", 200, "GET", "/stops/1/reviews", { jeton });
+  if (dl && !(dl.yorumlar?.[0]?.benim && dl.yorumlar[0].puan === 2)) sonuclar.push({ tamam: false, ad: "Durak yorumu ilk sırada ve güncel olmalı", istek: "-", beklenen: true, durum: false, ozet: "" });
+  if (dl?.yorumlar?.some((x) => x.yazar === "Topluluk Test")) sonuclar.push({ tamam: false, ad: "Durak yorumunda yazar maskesiz", istek: "-", beklenen: "maskeli", durum: "açık", ozet: "" });
   const p = await dene("Profil, katkılardan sonra", 200, "GET", "/me/profile", { jeton });
   if (p?.profil) sonuclar.push({ tamam: true, ad: `Profil: ${p.profil.toplam_xp} XP, seviye ${p.profil.seviye}, ${p.rozetler.filter((r) => r.kazanildi).length} rozet`, istek: "-", beklenen: "-", durum: "-", ozet: "" });
 

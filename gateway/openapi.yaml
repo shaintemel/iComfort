@@ -616,6 +616,63 @@ paths:
         '401': { description: Jeton gerekli }
         '404': { description: Hat bulunamadı }
 
+  /stops/{durak_id}/reviews:
+    get:
+      tags: [topluluk]
+      summary: Durak yorumları (yazar maskeli) ve puan özeti
+      security: []
+      parameters:
+        - { name: durak_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Özet ve en fazla 50 yorum; giriş yapılmışsa kendi yorumu ilk sırada ve benim=true
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ozet:
+                    type: object
+                    properties:
+                      durak_id:           { type: integer }
+                      durak_adi:          { type: string }
+                      yorum_sayisi:       { type: integer }
+                      ort_yorum_puani:    { type: number, nullable: true }
+                  yorumlar:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        yorum_id:   { type: integer }
+                        puan:       { type: integer }
+                        metin:      { type: string, nullable: true }
+                        yazar:      { type: string, example: "A*** D****" }
+                        olusturma:  { type: string, format: date-time }
+                        guncelleme: { type: string, format: date-time }
+                        benim:      { type: boolean }
+        '404': { description: Durak bulunamadı }
+    put:
+      tags: [topluluk]
+      summary: Kendi durak yorumunu yaz ya da güncelle (durakta bir yorum; XP vermez)
+      parameters:
+        - { name: durak_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [puan]
+              properties:
+                puan:  { type: integer, minimum: 1, maximum: 5 }
+                metin: { type: string, maxLength: 500 }
+      responses:
+        '201': { description: İlk yorum yazıldı }
+        '200': { description: Yorum güncellendi }
+        '400': { description: Geçersiz puan ya da metin }
+        '401': { description: Jeton gerekli }
+        '404': { description: Durak bulunamadı }
+
   /me/profile:
     get:
       tags: [topluluk]

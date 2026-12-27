@@ -359,6 +359,47 @@ app.put(`${API}/lines/:hat_kodu/reviews`, jetonGerekli(), sar(async (i, y) => {
   y.status(sonuc.yeni ? 201 : 200).json(sonuc);
 }));
 
+// Durak yorumları: herkese açık (yazar maskeli); 23_durak_yorum.sql
+app.get(`${API}/stops/:durak_id/reviews`, sar(async (i, y) => {
+  const durakId = pozitifTamsayi(i.params.durak_id);
+  if (!durakId) return y.status(400).json({ hata: "durak_id pozitif tamsayı olmalı" });
+  const sonuc = await islem(i.kullanici?.sub, async (c) => {
+    const oz = await c.query(
+      `SELECT durak_id, durak_adi, yorum_sayisi, ort_yorum_puani::float8 AS ort_yorum_puani
+         FROM durak.v_durak_puan_ozeti WHERE durak_id = $1`, [durakId]);
+    if (oz.rows.length === 0) return null;
+    const yorumlar = await c.query(
+      `SELECT yorum_id, puan, metin, yazar, olusturma, guncelleme, benim
+         FROM durak.v_durak_yorumlari WHERE durak_id = $1
+        ORDER BY benim DESC NULLS LAST, guncelleme DESC LIMIT 50`, [durakId]);
+    return { ozet: oz.rows[0], yorumlar: yorumlar.rows.map((r) => ({ ...r, yorum_id: Number(r.yorum_id) })) };
+  });
+  if (sonuc === null) return y.status(404).json({ hata: "Durak bulunamadı" });
+  y.json(sonuc);
+}));
+
+// Kendi durak yorumunu yaz ya da güncelle (durakta bir yorum; XP vermez)
+app.put(`${API}/stops/:durak_id/reviews`, jetonGerekli(), sar(async (i, y) => {
+  const durakId = pozitifTamsayi(i.params.durak_id);
+  const puan = aralikta(i.body?.puan, 1, 5);
+  const metin = metinAl(i.body?.metin, 500);
+  if (!durakId) return y.status(400).json({ hata: "durak_id pozitif tamsayı olmalı" });
+  if (!puan) return y.status(400).json({ hata: "puan 1-5 arasında olmalı" });
+  if (metin.hata) return y.status(400).json({ hata: metin.hata });
+  const sonuc = await islem(i.kullanici.sub, async (c) => {
+    const d = await c.query("SELECT 1 FROM durak.durak WHERE durak_id = $1", [durakId]);
+    if (d.rows.length === 0) return null;
+    const r = await c.query(
+      `INSERT INTO durak.durak_yorum (kullanici_id, durak_id, puan, metin)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (kullanici_id, durak_id) DO UPDATE SET puan = EXCLUDED.puan, metin = EXCLUDED.metin
+       RETURNING yorum_id, (xmax = 0) AS yeni`, [i.kullanici.sub, durakId, puan, metin.deger]);
+    return { yorum_id: Number(r.rows[0].yorum_id), yeni: r.rows[0].yeni };
+  });
+  if (sonuc === null) return y.status(404).json({ hata: "Durak bulunamadı" });
+  y.status(sonuc.yeni ? 201 : 200).json(sonuc);
+}));
+
 // Profil: XP, seviye, rozetler ve son katkılar (yalnızca kendi verisi)
 app.get(`${API}/me/profile`, jetonGerekli(), sar(async (i, y) => {
   y.json(await islem(i.kullanici.sub, async (c) => {

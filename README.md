@@ -74,6 +74,7 @@ db/
   20_veri_tazele.sql     Demo öncesi ileri tarihli sefer üretir (kurulum gününden bağımsız; kuruluma dahil değil)
   21_topluluk.sql        Yolcu katkıları: yolculuk değerlendirmesi, hat yorumu, XP ve rozetler
   21_topluluk_test.sql   21_topluluk.sql'in test betiği (her satır [OK] yazmalı; değişiklikleri geri alır)
+  23_durak_yorum.sql     Durak yorumları (puan ve metin; kullanıcı başına durakta bir yorum)
 backend/
   src/server.js          REST uç noktaları
   src/db.js              Bağlantı havuzları, RLS için kullanıcı bağlamı
@@ -265,6 +266,8 @@ erDiagram
     DURAK ||--o{ YOLCULUK_DEGERLENDIRME : "binilen durak"
     KULLANICI ||--o{ HAT_YORUM : "yorumlar"
     HAT ||--o{ HAT_YORUM : "yorumlanır"
+    KULLANICI ||--o{ DURAK_YORUM : "yorumlar"
+    DURAK ||--o{ DURAK_YORUM : "yorumlanır"
     KULLANICI ||--o{ KULLANICI_ROZET : "kazanır"
     ROZET ||--o{ KULLANICI_ROZET : "verilir"
     KULLANICI ||--o{ XP_HAREKET : "XP kazanır"
@@ -379,6 +382,13 @@ erDiagram
                 varchar metin
                 timestamptz olusturma
                 timestamptz guncelleme }
+    DURAK_YORUM { bigint yorum_id PK
+                int kullanici_id FK
+                int durak_id FK
+                smallint puan
+                varchar metin
+                timestamptz olusturma
+                timestamptz guncelleme }
     ROZET { varchar rozet_kodu PK
             varchar ad
             varchar aciklama
@@ -394,7 +404,7 @@ erDiagram
                  timestamptz olusturma }
 ```
 
-Diyagram şemadaki 22 tablonun hepsini gösterir: çekirdek şema (`01_sema.sql`, 14 tablo), canlı konum katmanı (`10_canli_konum.sql`: `arac_dis_eslesme`, `arac_konum`, `toplama_log`) ve yolcu katkıları (`21_topluluk.sql`: `yolculuk_degerlendirme`, `hat_yorum`, `rozet`, `kullanici_rozet`, `xp_hareket`). Varsayılan bölüm tabloları `yolcu_sayim_varsayilan` ve `arac_konum_varsayilan` ayrı varlık sayılmaz; üst tablolarının parçasıdır.
+Diyagram şemadaki 23 tablonun hepsini gösterir: çekirdek şema (`01_sema.sql`, 14 tablo), canlı konum katmanı (`10_canli_konum.sql`: `arac_dis_eslesme`, `arac_konum`, `toplama_log`) ve yolcu katkıları (`21_topluluk.sql`: `yolculuk_degerlendirme`, `hat_yorum`, `rozet`, `kullanici_rozet`, `xp_hareket`; `23_durak_yorum.sql`: `durak_yorum`). Varsayılan bölüm tabloları `yolcu_sayim_varsayilan` ve `arac_konum_varsayilan` ayrı varlık sayılmaz; üst tablolarının parçasıdır.
 
 Okları olmayan bağlar bilinçli olarak yabancı anahtar değildir:
 - `denetim_log` ve `toplama_log` bağımsız denetim kayıtlarıdır. `denetim_log` tetikleyicilerle her tablodan beslenir, hangi kayda ait olduğu `tablo_adi` + `kayit_id` ile tutulur.
@@ -415,7 +425,7 @@ Okları olmayan bağlar bilinçli olarak yabancı anahtar değildir:
 
 | İster | Karşılık | Dosya |
 |---|---|---|
-| En az 6 varlık | 22 tablo (14'ü çekirdek şemada) | `01_sema.sql`, `10_canli_konum.sql`, `21_topluluk.sql` |
+| En az 6 varlık | 23 tablo (14'ü çekirdek şemada) | `01_sema.sql`, `10_canli_konum.sql`, `21_topluluk.sql`, `23_durak_yorum.sql` |
 | Normalizasyon içeren ER modeli | 3NF, yukarıdaki diyagram | `01_sema.sql` |
 | Anahtar ve veri bütünlüğü stratejisi | Her tabloda `GENERATED ALWAYS AS IDENTITY` birincil anahtar; doğal anahtarlarda (`durak_kodu`, `plaka`, `hat_kodu`) UNIQUE; ilişkilerde bilinçli seçilmiş `CASCADE` / `RESTRICT` / `SET NULL` kuralları; denetim tetikleyicileri | `01_sema.sql`, `06_tetikleyiciler.sql` |
 | En az 3 türde 5+ kısıt | **7 tür:** PRIMARY KEY, FOREIGN KEY, UNIQUE (ayrıca `NULLS NOT DISTINCT`), CHECK (sütun ve tablo seviyesi), NOT NULL, DOMAIN (`d_eposta`, `d_telefon`, `d_oran`), EXCLUDE (aynı araç çakışan iki seferde olamaz) | `01_sema.sql` |
@@ -528,6 +538,8 @@ Yetkilendirmenin testi: `psql -d icomfort -f 16_roles_test.sql`
 | POST | `/api/v1/trips/{sefer_id}/review` | JWT | Bindiği seferi değerlendir (doluluk, trafik, puan, yorum); XP ve rozet kazandırır |
 | GET | `/api/v1/lines/{hat_kodu}/reviews` |  | Hat yorumları (yazar maskeli) ve puan özeti |
 | PUT | `/api/v1/lines/{hat_kodu}/reviews` | JWT | Kendi hat yorumunu yaz ya da güncelle (hatta bir yorum; XP yalnızca ilk yazışta, +5) |
+| GET | `/api/v1/stops/{durak_id}/reviews` |  | Durak yorumları (yazar maskeli) ve puan özeti |
+| PUT | `/api/v1/stops/{durak_id}/reviews` | JWT | Kendi durak yorumunu yaz ya da güncelle (durakta bir yorum; XP vermez) |
 | GET | `/api/v1/me/profile` | JWT | Oturumdaki kullanıcının XP'si, seviyesi, rozetleri ve son 20 katkısı |
 | GET | `/api/v1/leaderboard` |  | Son 7 günün XP sıralaması (ilk 10; adlar maskeli, kimlik dönmez) |
 | GET | `/api/v1/analytics/report-vs-forecast` |  | Yolcu bildirimi ile tahmin uyumu (hat bazında toplu sayılar) |

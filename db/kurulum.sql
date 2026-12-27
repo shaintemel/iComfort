@@ -38,6 +38,8 @@
 \i 21_topluluk.sql
 \echo '>> 22 Haftalık sıralama ve bildirim-tahmin özeti'
 \i 22_siralama_karsilastirma.sql
+\echo '>> 23 Durak yorumları'
+\i 23_durak_yorum.sql
 
 -- 13 (performans ölçümü), 14 (indeksler) ve 18 (sentetik dolgu) bilinçli
 -- olarak burada DEĞİLDİR. İndeksler kurulumla birlikte oluşturulsaydı
